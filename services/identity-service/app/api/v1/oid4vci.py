@@ -10,7 +10,6 @@ from fastapi.responses import JSONResponse
 
 from app.api.v1.dependencies import (
     _provider_aware_holder_signer,
-    get_current_principal,
     get_authentication_service,
     get_authorization_service,
     get_holder_wallet_service,
@@ -46,7 +45,8 @@ from app.schemas.oid4_api import (
     HolderProofRequest,
     HolderProofResponse,
 )
-from app.api.v1.issuer_scope import issuer_did_for_authorization, require_issuer_did
+from app.api.v1.org_scope import IssuerResolver, IssuerScope, get_issuer_resolver, issuer_scope
+from app.domain.organization import OrganizationError, OrgPermission
 
 router = APIRouter(prefix="/oid4vci", tags=["oid4vci"])
 
@@ -71,8 +71,8 @@ def get_issuer_metadata(
 def create_credential_offer(
     payload: CreateOfferRequest,
     request: Request,
-    principal: AuthenticatedPrincipal = Depends(
-        require_permission(Permission.CREDENTIALS_SIGN)
+    scope: IssuerScope = Depends(
+        issuer_scope(OrgPermission.CREDENTIAL_ISSUE, Permission.CREDENTIALS_SIGN)
     ),
     service: Oid4vciService = Depends(get_oid4vci_service),
 ) -> CredentialOfferResponse:
@@ -80,7 +80,7 @@ def create_credential_offer(
     if payload.recipient_did and "recipient_did" not in subj_data and "holder_did" not in subj_data:
         subj_data["recipient_did"] = payload.recipient_did
 
-    issuer_did = require_issuer_did(principal)
+    issuer_did = scope.issuer_did
     if not service.supports_issuer(issuer_did):
         raise PermissionDeniedError(
             "This issuer has no configured credential signing key."
@@ -125,17 +125,20 @@ def create_credential_offer(
 )
 def list_credential_offers(
     request: Request,
-    principal: AuthenticatedPrincipal = Depends(get_current_principal),
+    resolver: IssuerResolver = Depends(get_issuer_resolver),
     service: Oid4vciService = Depends(get_oid4vci_service),
 ) -> list[CredentialOfferResponse]:
+    principal = resolver.principal
     base_url = str(request.base_url).rstrip("/")
-    is_issuer = any(
+    is_issuer = resolver.enforced or any(
         (r.value if hasattr(r, "value") else str(r)).lower() in {"issuer", "admin"}
         for r in principal.roles
     )
 
     if is_issuer and request.query_params.get("as_issuer") == "true":
-        issuer_did = require_issuer_did(principal)
+        issuer_did = resolver.resolve(
+            OrgPermission.CREDENTIAL_ISSUE, Permission.CREDENTIALS_SIGN
+        ).issuer_did
         offers = service.list_offers_by_issuer(issuer_did=issuer_did)
     else:
         offers = service.list_pending_offers(
@@ -174,12 +177,16 @@ def list_credential_offers(
 def get_credential_offer(
     offer_id: str,
     request: Request,
-    principal: AuthenticatedPrincipal = Depends(get_current_principal),
+    resolver: IssuerResolver = Depends(get_issuer_resolver),
     service: Oid4vciService = Depends(get_oid4vci_service),
 ) -> CredentialOfferResponse:
+    principal = resolver.principal
+    # The issuing authority sees its offers; anyone else only offers addressed to them (else 404).
     try:
-        issuer_did = issuer_did_for_authorization(principal)
-    except PermissionDeniedError:
+        issuer_did = resolver.resolve(
+            OrgPermission.CREDENTIAL_ISSUE, Permission.CREDENTIALS_SIGN
+        ).issuer_did
+    except (PermissionDeniedError, OrganizationError):
         issuer_did = None
     try:
         offer = service.get_offer_for_principal(

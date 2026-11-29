@@ -24,7 +24,8 @@ from app.api.v1.dependencies import (
 )
 from app.application.services.password_reset_service import AccountSecurityState
 from app.application.services.security_notifications import NoticeKind, SecurityNotifier
-from app.api.v1.issuer_scope import require_issuer_did
+from app.api.v1.org_scope import IssuerScope, issuer_scope
+from app.domain.organization import OrgPermission
 from app.api.v1.step_up import record_account_security_event
 from app.application.ports.repositories import AuditEventRepository
 from app.application.services.authentication_service import (
@@ -390,15 +391,15 @@ def my_reissuance_requests(
 
 @router.get("/reissuance-requests/issuer", response_model=ReissuanceListResponse)
 def issuer_reissuance_requests(
-    principal: AuthenticatedPrincipal = Depends(
-        require_permission(Permission.CREDENTIALS_SIGN)
+    scope: IssuerScope = Depends(
+        issuer_scope(OrgPermission.CREDENTIAL_ISSUE, Permission.CREDENTIALS_SIGN)
     ),
     service: ReissuanceService = Depends(get_reissuance_service),
 ) -> ReissuanceListResponse:
     return ReissuanceListResponse(
         items=[
             ReissuanceResponse.from_domain(item)
-            for item in service.list_for_issuer(require_issuer_did(principal))
+            for item in service.list_for_issuer(scope.issuer_did)
         ]
     )
 
@@ -410,13 +411,13 @@ def issuer_reissuance_requests(
 def approve_reissuance(
     request_id: Annotated[str, Path(pattern=_REQUEST)],
     request: Request,
-    principal: AuthenticatedPrincipal = Depends(
-        require_permission(Permission.CREDENTIALS_SIGN)
+    scope: IssuerScope = Depends(
+        issuer_scope(OrgPermission.CREDENTIAL_ISSUE, Permission.CREDENTIALS_SIGN)
     ),
     service: ReissuanceService = Depends(get_reissuance_service),
     offers: Oid4vciService = Depends(get_oid4vci_service),
 ) -> ReissuanceResponse:
-    issuer_did = require_issuer_did(principal)
+    issuer_did = scope.issuer_did
     base_url = str(request.base_url).rstrip("/")
 
     def create_offer(credential_type: str, claims: dict[str, Any]) -> str:
@@ -445,8 +446,8 @@ def approve_reissuance(
 )
 def reject_reissuance(
     request_id: Annotated[str, Path(pattern=_REQUEST)],
-    principal: AuthenticatedPrincipal = Depends(
-        require_permission(Permission.CREDENTIALS_SIGN)
+    scope: IssuerScope = Depends(
+        issuer_scope(OrgPermission.CREDENTIAL_ISSUE, Permission.CREDENTIALS_SIGN)
     ),
     service: ReissuanceService = Depends(get_reissuance_service),
 ) -> ReissuanceResponse:
@@ -454,7 +455,7 @@ def reject_reissuance(
         _translate(
             lambda: service.reject(
                 request_id,
-                issuer_did=require_issuer_did(principal),
+                issuer_did=scope.issuer_did,
             )
         )
     )
