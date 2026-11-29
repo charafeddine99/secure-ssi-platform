@@ -342,8 +342,15 @@ try {
   await screenshot("holder-backup-downloaded");
 
   const upload = async (path) => {
-    const { root } = await send("DOM.getDocument");
-    const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: "input[type=file]" });
+    // The restore form renders only after the wallet has loaded, while the page title is there at once:
+    // wait for the file input instead of racing it (baseline run of 2026-11-25 failed on this race).
+    let nodeId = 0;
+    for (let i = 0; i < 60 && !nodeId; i++) {
+      const { root } = await send("DOM.getDocument");
+      ({ nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: "input[type=file]" }));
+      if (!nodeId) await sleep(250);
+    }
+    if (!nodeId) throw new Error("the backup file input did not appear within 15 s");
     await send("DOM.setFileInputFiles", { nodeId, files: [path] });
   };
   const attempt = async (path, phrase) => {
