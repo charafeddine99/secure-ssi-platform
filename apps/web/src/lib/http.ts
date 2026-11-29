@@ -12,6 +12,7 @@
  */
 
 import { hasSessionMarker } from "./tokenStore.ts";
+import { withOrganization } from "./organizationWorkspace.ts";
 
 const viteEnvironment = (import.meta as ImportMeta & {
   env?: { VITE_API_BASE_URL?: string; DEV?: boolean };
@@ -153,7 +154,8 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 
   let response: Response;
   try {
-    response = await fetch(`${GATEWAY_BASE_URL}${path}`, {
+    // Issuer and verifier calls carry the chosen organization; the server re-checks the membership.
+    response = await fetch(`${GATEWAY_BASE_URL}${withOrganization(method, path)}`, {
       method,
       headers,
       body,

@@ -58,8 +58,9 @@ const CredentialAlias: React.FC = () => {
   return <Navigate to={`/wallet/credentials/${encodeURIComponent(id)}`} replace />;
 };
 
-const guarded = (element: React.ReactNode, role: React.ComponentProps<typeof RoleGuard>["allowedRole"], permission?: React.ComponentProps<typeof RoleGuard>["requiredPermission"]) => (
-  <RoleGuard allowedRole={role} requiredPermission={permission}>{element}</RoleGuard>
+type GuardProps = React.ComponentProps<typeof RoleGuard>;
+const guarded = (element: React.ReactNode, role: GuardProps["allowedRole"], permission?: GuardProps["requiredPermission"], organizationGrant?: GuardProps["organizationGrant"]) => (
+  <RoleGuard allowedRole={role} requiredPermission={permission} organizationGrant={organizationGrant}>{element}</RoleGuard>
 );
 
 export const AppRoutes: React.FC = () => (
@@ -89,15 +90,15 @@ export const AppRoutes: React.FC = () => (
         <Route path="credentials/:id" element={guarded(<CredentialAlias />, "HOLDER")} />
         <Route path="consent/presentation" element={guarded(<PresentationConsentPage />, "HOLDER", "presentations:create")} />
 
-        <Route path="issuer" element={guarded(<IssuerDashboard />, "ISSUER", "credentials:sign")} />
-        <Route path="issuer/templates" element={guarded(<CredentialTemplatesPage />, "ISSUER", "credentials:sign")} />
-        <Route path="issuer/issue" element={guarded(<IssueCredentialPage />, "ISSUER", "credentials:sign")} />
-        <Route path="issuer/revocations" element={guarded(<RevocationRegistryPage />, "ISSUER", "credentials:revoke")} />
+        <Route path="issuer" element={guarded(<IssuerDashboard />, "ISSUER", "credentials:sign", "issue")} />
+        <Route path="issuer/templates" element={guarded(<CredentialTemplatesPage />, "ISSUER", "credentials:sign", "issue")} />
+        <Route path="issuer/issue" element={guarded(<IssueCredentialPage />, "ISSUER", "credentials:sign", "issue")} />
+        <Route path="issuer/revocations" element={guarded(<RevocationRegistryPage />, "ISSUER", "credentials:revoke", "revoke")} />
 
-        <Route path="verifier" element={guarded(<VerifierDashboard />, "VERIFIER", "presentations:verify")} />
-        <Route path="verifier/request" element={guarded(<CreateRequestPage />, "VERIFIER", "presentations:verify")} />
-        <Route path="verifier/verify" element={guarded(<VerifyPresentationPage />, "VERIFIER", "presentations:verify")} />
-        <Route path="verifier/history" element={guarded(<VerificationHistoryPage />, "VERIFIER", "presentations:read")} />
+        <Route path="verifier" element={guarded(<VerifierDashboard />, "VERIFIER", "presentations:verify", "verify")} />
+        <Route path="verifier/request" element={guarded(<CreateRequestPage />, "VERIFIER", "presentations:verify", "verify")} />
+        <Route path="verifier/verify" element={guarded(<VerifyPresentationPage />, "VERIFIER", "presentations:verify", "verify")} />
+        <Route path="verifier/history" element={guarded(<VerificationHistoryPage />, "VERIFIER", "presentations:read", "verify")} />
 
         {/* Guardian duties are an assignment on a Holder account, not a separate Identity role. */}
         <Route path="guardian" element={guarded(<GuardianDashboard />, "HOLDER")} />

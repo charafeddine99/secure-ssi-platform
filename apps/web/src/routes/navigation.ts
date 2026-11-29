@@ -51,6 +51,24 @@ export const NAVIGATION: Record<AppRole, NavItem[]> = {
   ],
 };
 
+/** Issuer and verifier screens for members of an organization; each needs that grant from the organization. */
+export type OrganizationNavItem = NavItem & { grant: "issue" | "revoke" | "verify" };
+const GRANT_FOR: Partial<Record<IdentityPermission, OrganizationNavItem["grant"]>> = {
+  "credentials:sign": "issue",
+  "credentials:revoke": "revoke",
+  "presentations:verify": "verify",
+  "presentations:read": "verify",
+};
+const organizationItems = (role: "ISSUER" | "VERIFIER"): OrganizationNavItem[] =>
+  NAVIGATION[role].flatMap((item) => {
+    const grant = item.permission ? GRANT_FOR[item.permission] : undefined;
+    return grant ? [{ ...item, grant }] : [];
+  });
+export const ORGANIZATION_NAVIGATION: Record<"issuer" | "verifier", OrganizationNavItem[]> = {
+  issuer: organizationItems("ISSUER"),
+  verifier: organizationItems("VERIFIER"),
+};
+
 export function roleHomePath(role: AppRole): string {
   switch (role) {
     case "HOLDER": return "/wallet";
