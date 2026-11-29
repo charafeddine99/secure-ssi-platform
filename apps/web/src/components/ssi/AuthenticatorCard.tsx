@@ -1,6 +1,6 @@
 import React from "react";
 import { IconShieldLock } from "@tabler/icons-react";
-import { beginTotpEnrollment, confirmTotpEnrollment, fetchMfaStatus } from "../../api/stepUp.ts";
+import { beginTotpEnrollment, confirmTotpEnrollment, FACTOR_BINDING_ACTION, fetchMfaStatus, fetchSecurityKeyStatus } from "../../api/stepUp.ts";
 import { Card } from "../ui/Card.tsx";
 import { Button } from "../ui/Button.tsx";
 import { TextField } from "../ui/Field.tsx";
@@ -9,10 +9,14 @@ import { Badge } from "../ui/StatusBadge.tsx";
 import { ErrorState, LoadingState } from "../ui/States.tsx";
 import { useAsync } from "../../lib/useAsync.ts";
 import { describeError } from "../../lib/http.ts";
+import { useStepUp } from "./stepUpContext.ts";
+import { useAuth } from "../../context/AuthContext.ts";
 
 /** Authenticator-app setup. The secret is shown once and never stored here. */
 export const AuthenticatorCard: React.FC = () => {
   const status = useAsync(fetchMfaStatus, []);
+  const withStepUp = useStepUp();
+  const { user } = useAuth();
   const [password, setPassword] = React.useState("");
   const [secret, setSecret] = React.useState<string | null>(null);
   const [code, setCode] = React.useState("");
@@ -24,7 +28,12 @@ export const AuthenticatorCard: React.FC = () => {
     setBusy(true);
     setError(null);
     try {
-      setSecret((await beginTotpEnrollment(password)).secret);
+      // With a security key already registered, the server may ask for that key first.
+      const [mfa, keys] = await Promise.all([fetchMfaStatus(), fetchSecurityKeyStatus()]);
+      const enrollment = mfa.factorBindingStepUpRequired && !mfa.enrolled && keys.enrolled
+        ? await withStepUp(FACTOR_BINDING_ACTION, user?.id ?? "", (token) => beginTotpEnrollment(password, undefined, token), { force: true })
+        : await beginTotpEnrollment(password);
+      setSecret(enrollment.secret);
     } catch (cause) {
       setError(describeError(cause));
     } finally {

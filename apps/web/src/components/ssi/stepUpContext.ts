@@ -1,6 +1,12 @@
 import React from "react";
 
-export type Run = <T>(action: string, resource: string, operation: (token: string | null) => Promise<T>) => Promise<T>;
+/** `force` asks for a fresh factor even when the global step-up switch is off
+ *  (used when binding another authenticator, see factorBindingStepUpRequired). */
+export interface RunOptions {
+  force?: boolean;
+}
+
+export type Run = <T>(action: string, resource: string, operation: (token: string | null) => Promise<T>, options?: RunOptions) => Promise<T>;
 
 export class StepUpCancelledError extends Error {
   constructor() {

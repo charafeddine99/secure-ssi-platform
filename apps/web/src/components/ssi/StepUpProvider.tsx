@@ -26,9 +26,9 @@ export const StepUpProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [error, setError] = React.useState<string | null>(null);
   const [keyAvailable, setKeyAvailable] = React.useState(false);
 
-  const run = React.useCallback<Run>(async (action, resource, operation) => {
+  const run = React.useCallback<Run>(async (action, resource, operation, options) => {
     const [status, keys] = await Promise.all([fetchMfaStatus(), fetchSecurityKeyStatus()]);
-    if (!status.required) return operation(null);
+    if (!status.required && !options?.force) return operation(null);
     if (!status.enrolled && !keys.enrolled) {
       throw new Error("Set up an authenticator or a passkey first, in Account security.");
     }

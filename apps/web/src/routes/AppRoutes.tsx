@@ -45,6 +45,8 @@ const TrustRegistryPage = lazy(() => import("../pages/admin/TrustRegistryPage.ts
 const SmartContractsPage = lazy(() => import("../pages/admin/SmartContractsPage.tsx"), "SmartContractsPage");
 const AuditExplorerPage = lazy(() => import("../pages/admin/AuditExplorerPage.tsx"), "AuditExplorerPage");
 const RegisterPage = lazy(() => import("../pages/public/RegisterPage.tsx"), "RegisterPage");
+const ForgotPasswordPage = lazy(() => import("../pages/public/PasswordResetPages.tsx"), "ForgotPasswordPage");
+const ResetPasswordPage = lazy(() => import("../pages/public/PasswordResetPages.tsx"), "ResetPasswordPage");
 const AccountSecurityPage = lazy(() => import("../pages/AccountSecurityPage.tsx"), "AccountSecurityPage");
 const SecurityIntelligencePage = lazy(() => import("../pages/admin/SecurityIntelligencePage.tsx"), "SecurityIntelligencePage");
 const RecoveryOversightPage = lazy(() => import("../pages/admin/RecoveryOversightPage.tsx"), "RecoveryOversightPage");
@@ -71,6 +73,8 @@ export const AppRoutes: React.FC = () => (
       {/* Tabler single-page sign-in layout, without the public navbar. */}
       <Route path="login" element={<LoginPage />} />
       <Route path="register" element={<RegisterPage />} />
+      <Route path="forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="reset-password" element={<ResetPasswordPage />} />
 
       <Route element={<RoleGuard><AppShell /></RoleGuard>}>
         <Route path="account/security" element={<AccountSecurityPage />} />
