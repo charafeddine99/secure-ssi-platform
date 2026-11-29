@@ -28,6 +28,9 @@ class StepUpSettings:
     max_failed_attempts: int = 5
     lockout_seconds: int = 300
     totp_issuer: str = "Secure SSI"
+    # Binding another authenticator needs a step-up token from one the account
+    # already has (NIST SP 800-63B-4 4.1.2; OWASP MFA cheat sheet).
+    factor_binding_step_up_required: bool = False
 
 
 def load_step_up_settings(
@@ -68,6 +71,9 @@ def load_step_up_settings(
         ),
         token_secret=secret or _DEVELOPMENT_STEP_UP_SECRET,
         factor_key=factor_key,
+        factor_binding_step_up_required=(
+            production or _flag(values, "IDENTITY_FACTOR_BINDING_STEP_UP_REQUIRED")
+        ),
     )
 
 

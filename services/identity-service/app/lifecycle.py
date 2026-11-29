@@ -42,6 +42,9 @@ from app.application.services.platform_backup_scheduler import (
 from app.config.environment_policy import is_production_like
 from app.domain.persistence import PersistenceUnavailableError
 from app.infrastructure.persistence.indexes import ensure_mongo_indexes
+from app.infrastructure.persistence.account_security_indexes import (
+    ensure_account_security_indexes,
+)
 from app.infrastructure.persistence.demo_seeder import seed_offline_demo_fixtures
 from app.infrastructure.persistence.local_user_seed import seed_on_startup
 
@@ -75,6 +78,7 @@ async def application_lifespan(app: FastAPI) -> AsyncIterator[None]:
         try:
             manager.connect()
             ensure_mongo_indexes(manager.database)
+            ensure_account_security_indexes(manager.database)
             prepare_revocation_ledger(manager)
             # Before serving: old records may never outvote the ledger. A ledger
             # that cannot prove its history raises here and stops startup in

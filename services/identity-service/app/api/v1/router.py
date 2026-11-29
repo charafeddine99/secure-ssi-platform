@@ -23,6 +23,7 @@ from app.api.v1.platform_backups import router as platform_backups_router
 from app.api.v1.step_up import router as step_up_router
 from app.api.v1.account_lifecycle import router as account_lifecycle_router
 from app.api.v1.registration import router as registration_router
+from app.api.v1.password_reset import router as password_reset_router
 from app.api.v1.readiness import router as readiness_router
 
 
@@ -31,6 +32,7 @@ router.include_router(auth_router)
 router.include_router(step_up_router)
 router.include_router(account_lifecycle_router)
 router.include_router(registration_router)
+router.include_router(password_reset_router)
 router.include_router(readiness_router)
 router.include_router(credentials_router)
 router.include_router(status_lists_router)

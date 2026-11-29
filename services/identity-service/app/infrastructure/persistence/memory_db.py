@@ -22,6 +22,7 @@ from pymongo.errors import DuplicateKeyError
 @dataclass(frozen=True)
 class _WriteResult:
     matched_count: int
+    deleted_count: int = 0
 
 
 class _Cursor:
@@ -153,6 +154,13 @@ class MemoryCollection:
             return _WriteResult(matched_count=1)
         return _WriteResult(matched_count=0)
 
+    def delete_one(self, filters: dict[str, Any]) -> _WriteResult:
+        for idx, document in enumerate(self.documents):
+            if _matches(document, filters):
+                del self.documents[idx]
+                return _WriteResult(matched_count=1, deleted_count=1)
+        return _WriteResult(matched_count=0)
+
     def create_indexes(self, indexes: list[Any]) -> list[str]:
         self.indexes.extend(indexes)
         return [
@@ -207,6 +215,7 @@ class MemoryDatabase:
             "verification_sessions": MemoryCollection(unique_fields=("sessionId",)),
             "blockchain_anchors": MemoryCollection(unique_fields=("anchorId",)),
             "trust_registry": MemoryCollection(unique_fields=("issuerDid",)),
+            "password_reset_tokens": MemoryCollection(unique_fields=("tokenHash",)),
         }
 
     def __getitem__(self, name: str) -> MemoryCollection:

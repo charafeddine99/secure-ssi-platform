@@ -23,6 +23,10 @@ from app.domain.persistence import PersistenceUnavailableError
 
 
 STEP_UP_AUDIENCE = "secure-ssi-step-up"
+FACTOR_BINDING_ACTION = "account.factor.bind"
+# Removing an authenticator has its own action, bound to that one key: a token
+# minted for adding a factor (or for anything else) cannot remove one.
+FACTOR_REMOVAL_ACTION = "account.factor.remove"
 MFA_FACTORS_COLLECTION = "mfa_factors"
 STEP_UP_TOKENS_COLLECTION = "step_up_tokens"
 _TOTP_PERIOD = 30
@@ -63,13 +67,50 @@ class StepUpService:
     def required(self) -> bool:
         return self._settings.required
 
+    @property
+    def factor_binding_required(self) -> bool:
+        return self._settings.factor_binding_step_up_required
+
     def status(self, user_id: str) -> dict[str, Any]:
         factor = self._factor(user_id)
         return {
             "required": self._settings.required,
             "enrolled": bool(factor and factor.get("confirmed")),
             "method": "TOTP" if factor and factor.get("confirmed") else None,
+            "factor_binding_step_up_required": self._settings.factor_binding_step_up_required,
         }
+
+    def require_for_factor_binding(
+        self,
+        principal: AuthenticatedPrincipal,
+        token: str | None,
+        *,
+        has_existing_factor: bool,
+        enforce: bool = False,
+    ) -> None:
+        """Adding an authenticator must be proved with one the account already has.
+
+        A password and a session are not enough once a second factor exists:
+        otherwise whoever stole the password could bind their own authenticator
+        and then pass every later step-up. The first factor needs no step-up.
+        Off unless IDENTITY_FACTOR_BINDING_STEP_UP_REQUIRED is true (always on in
+        production-like environments) or ``enforce`` is set, which callers do
+        for a while after an e-mail password reset.
+        """
+        if not (self._settings.factor_binding_step_up_required or enforce) or not has_existing_factor:
+            return
+        self._verify(principal, token, action=FACTOR_BINDING_ACTION, resource=principal.id)
+
+    def require_for_factor_removal(
+        self,
+        principal: AuthenticatedPrincipal,
+        token: str | None,
+        *,
+        resource: str,
+    ) -> None:
+        """Removing an authenticator always needs a fresh, single-use token for
+        this exact key, whatever the global step-up setting says."""
+        self._verify(principal, token, action=FACTOR_REMOVAL_ACTION, resource=resource)
 
     def begin_enrollment(
         self,
@@ -199,6 +240,17 @@ class StepUpService:
         """No-op only when the setting allows it, which production never does."""
         if not self._settings.required:
             return
+        self._verify(principal, token, action=action, resource=resource)
+
+    def _verify(
+        self,
+        principal: AuthenticatedPrincipal,
+        token: str | None,
+        *,
+        action: str,
+        resource: str,
+    ) -> None:
+        """Check one step-up token for this session, action and resource, and use it up."""
         if not token or len(token) > 4096:
             raise StepUpRequiredError("Fresh authentication is required.")
         try:

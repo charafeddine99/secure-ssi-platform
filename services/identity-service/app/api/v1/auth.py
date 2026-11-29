@@ -1,6 +1,5 @@
 import logging
 from datetime import UTC, datetime
-from hashlib import sha256
 from typing import Any
 from fastapi import APIRouter, Depends, Response, Security
 from fastapi.security import HTTPAuthorizationCredentials
@@ -9,13 +8,18 @@ from app.api.v1.dependencies import (
     get_audit_event_repository,
     bearer_scheme,
     get_authentication_service,
+    get_login_throttle,
+    get_notification_dispatcher,
+    get_security_notifier,
     require_permission,
 )
+from app.application.services.security_notifications import NoticeKind, SecurityNotifier
+from app.infrastructure.auth.login_throttle import LoginThrottle, login_key
 from app.application.services.authentication_service import AuthenticationService
 from app.domain.auth import AuthenticatedPrincipal
 from app.domain.exceptions import AuthenticationRequiredError
 from app.application.ports.repositories import AuditEventRepository
-from app.domain.exceptions import InvalidCredentialsError
+from app.domain.exceptions import InvalidCredentialsError, LoginThrottledError
 from app.domain.persistence import AuditEvent, AuditEventType
 from app.infrastructure.persistence.mappers import new_object_id
 from app.domain.permissions import Permission
@@ -71,16 +75,30 @@ def _audit_login(
         _LOGGER.warning("Sign-in audit event was not written (%s)", type(error).__name__)
 
 
+def _warn_owner_of_failed_sign_ins(
+    service: AuthenticationService, notifier: SecurityNotifier, username: str
+) -> None:
+    """Runs off the request path, so the answer does not reveal whether the account exists."""
+    try:
+        record = service.user_provider.find_by_username(username)
+    except Exception as error:  # noqa: BLE001 - a notice must never affect sign-in
+        _LOGGER.warning("Failed sign-in notice skipped (%s)", type(error).__name__)
+        return
+    if record is not None:
+        notifier.notify(record.user.id, NoticeKind.SUSPICIOUS_SIGN_IN)
+
+
 @router.post(
     "/token",
     response_model=TokenResponse,
     summary="Create a local access token",
     description=(
         "Authenticates one enabled account from the configured local provider "
-        "with Argon2id and returns a short-lived HS256 JWT. This public "
-        "local-development "
-        "endpoint has no rate limiting, MFA, refresh token, or token-session "
-        "persistence. A Mongo user provider is an explicit opt-in."
+        "with Argon2id and returns a short-lived HS256 JWT. The gateway limits "
+        "sign-in requests per client IP; per-account throttling of consecutive "
+        "failures is optional (IDENTITY_LOGIN_THROTTLE_ENABLED, 429 with "
+        "Retry-After). There is no refresh token. A Mongo user provider is an "
+        "explicit opt-in."
     ),
     responses=AUTH_ERROR_RESPONSES,
 )
@@ -89,9 +107,17 @@ def create_access_token(
     response: Response,
     service: AuthenticationService = Depends(get_authentication_service),
     audit_events: AuditEventRepository = Depends(get_audit_event_repository),
+    throttle: LoginThrottle = Depends(get_login_throttle),
+    notifier: SecurityNotifier = Depends(get_security_notifier),
+    dispatcher: Any = Depends(get_notification_dispatcher),
 ) -> TokenResponse:
     # The username is hashed: a mistyped password in that field must not be stored.
-    subject = "login:" + sha256(request.username.strip().casefold().encode()).hexdigest()
+    subject = login_key(request.username)
+    # Per-account throttling (IDENTITY_LOGIN_THROTTLE_ENABLED, off by default). Keyed by the
+    # same digest, so unknown and existing usernames behave the same way.
+    blocked_for = throttle.retry_after(subject)
+    if blocked_for is not None:
+        raise LoginThrottledError(blocked_for)
     try:
         session = service.authenticate(
             username=request.username,
@@ -99,7 +125,14 @@ def create_access_token(
         )
     except InvalidCredentialsError:
         _audit_login(audit_events, AuditEventType.LOGIN_FAILURE, subject, None)
+        block = throttle.record_failure(subject)
+        if block is not None:
+            # One event when a block starts or grows, not one per refused attempt.
+            _audit_login(audit_events, AuditEventType.LOGIN_THROTTLED, subject, None)
+            # One e-mail per cooldown at most (SecurityNotifier), never one per attempt.
+            dispatcher.submit(_warn_owner_of_failed_sign_ins, service, notifier, request.username)
         raise
+    throttle.record_success(subject)
     _audit_login(audit_events, AuditEventType.LOGIN_SUCCESS, subject, session.principal.id)
     response.headers["Cache-Control"] = "no-store"
     response.headers["Pragma"] = "no-cache"

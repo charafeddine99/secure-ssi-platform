@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from secrets import token_urlsafe
 from typing import TYPE_CHECKING, Annotated, Any
@@ -109,6 +109,12 @@ from app.infrastructure.auth.local_synthetic_user_provider import (
     LocalSyntheticUserProvider,
 )
 from app.infrastructure.auth.runtime import SecureJtiGenerator, SystemClock
+from app.infrastructure.auth.login_throttle import (
+    LOGIN_THROTTLE_COLLECTION,
+    LoginThrottle,
+    LoginThrottleSettings,
+    load_login_throttle_settings,
+)
 from app.infrastructure.crypto.ed25519_signer import Ed25519CredentialSigner
 from app.infrastructure.crypto.jcs_canonicalizer import JcsCanonicalizer
 from app.infrastructure.crypto.synthetic_identity import SYNTHETIC_ISSUER_DID
@@ -116,11 +122,31 @@ from app.infrastructure.crypto.local_issuer_signing_service import (
     LocalIssuerSigningService,
 )
 from app.application.services.webauthn_service import (
+    ACCOUNT_FACTOR_LOCKS_COLLECTION,
     WEBAUTHN_CHALLENGES_COLLECTION,
     WEBAUTHN_CREDENTIALS_COLLECTION,
     WebAuthnService,
     load_webauthn_settings,
 )
+from app.application.ports.email_sender import EmailSender
+from app.application.services.password_reset_service import (
+    ACCOUNT_SECURITY_STATE_COLLECTION,
+    PASSWORD_RESET_REQUESTS_COLLECTION,
+    PASSWORD_RESET_TOKENS_COLLECTION,
+    AccountSecurityState,
+    PasswordResetService,
+)
+from app.application.services.security_notifications import (
+    SECURITY_NOTIFICATIONS_COLLECTION,
+    NotificationDispatcher,
+    SecurityNotifier,
+)
+from app.config.email_settings import EmailSettings, load_email_settings
+from app.config.password_reset_settings import (
+    PasswordResetSettings,
+    load_password_reset_settings,
+)
+from app.infrastructure.email.senders import build_email_sender
 from app.application.services.reissuance_service import (
     REISSUANCE_COLLECTION,
     ReissuanceService,
@@ -972,6 +998,7 @@ def get_webauthn_service(
         settings=_WEBAUTHN_SETTINGS,
         step_up=step_up,
         clock=clock,
+        factor_locks=manager.database[ACCOUNT_FACTOR_LOCKS_COLLECTION],
     )
 
 
@@ -999,6 +1026,99 @@ def get_authentication_service(
         clock=clock,
         jti_generator=jti_generator,
         enabled=settings.enabled,
+    )
+
+
+_LOGIN_THROTTLE_SETTINGS = load_login_throttle_settings()
+
+
+def get_login_throttle_settings() -> LoginThrottleSettings:
+    return _LOGIN_THROTTLE_SETTINGS
+
+
+def get_login_throttle(
+    manager: MongoConnectionManager = Depends(get_mongo_connection_manager),
+    settings: LoginThrottleSettings = Depends(get_login_throttle_settings),
+    clock: Clock = Depends(get_auth_clock),
+) -> LoginThrottle:
+    """Disabled (the default) means no database access and no behaviour change."""
+    collection = manager.database[LOGIN_THROTTLE_COLLECTION] if settings.enabled else None
+    return LoginThrottle(settings, collection=collection, clock=clock)
+
+
+_EMAIL_SETTINGS = load_email_settings()
+_EMAIL_SENDER = build_email_sender(_EMAIL_SETTINGS)
+_PASSWORD_RESET_SETTINGS = load_password_reset_settings()
+_NOTIFICATION_DISPATCHER = NotificationDispatcher()
+
+
+def get_email_settings() -> EmailSettings:
+    return _EMAIL_SETTINGS
+
+
+def get_email_sender() -> EmailSender:
+    return _EMAIL_SENDER
+
+
+def get_password_reset_settings() -> PasswordResetSettings:
+    return _PASSWORD_RESET_SETTINGS
+
+
+def get_notification_dispatcher() -> Any:
+    """Sends notices off the request thread; tests swap in an inline dispatcher."""
+    return _NOTIFICATION_DISPATCHER
+
+
+def get_security_notifier(
+    manager: MongoConnectionManager = Depends(get_mongo_connection_manager),
+    user_provider: UserProvider = Depends(get_user_provider),
+    sender: EmailSender = Depends(get_email_sender),
+    reset_settings: PasswordResetSettings = Depends(get_password_reset_settings),
+    clock: Clock = Depends(get_clock),
+) -> SecurityNotifier:
+    def find_username(user_id: str) -> str | None:
+        record = user_provider.find_by_id(user_id)
+        return record.user.username if record is not None else None
+
+    return SecurityNotifier(
+        sender=sender,
+        records=manager.database[SECURITY_NOTIFICATIONS_COLLECTION],
+        find_username=find_username,
+        clock=clock,
+        link_minutes=reset_settings.token_ttl_seconds // 60,
+    )
+
+
+def get_account_security_state(
+    manager: MongoConnectionManager = Depends(get_mongo_connection_manager),
+    reset_settings: PasswordResetSettings = Depends(get_password_reset_settings),
+    clock: Clock = Depends(get_clock),
+) -> AccountSecurityState:
+    return AccountSecurityState(
+        manager.database[ACCOUNT_SECURITY_STATE_COLLECTION],
+        clock=clock,
+        hold=timedelta(days=reset_settings.factor_change_hold_days),
+    )
+
+
+def get_password_reset_service(
+    manager: MongoConnectionManager = Depends(get_mongo_connection_manager),
+    users: UserRepository = Depends(get_user_repository),
+    hasher: PasswordHasherPort = Depends(get_password_hasher),
+    state: AccountSecurityState = Depends(get_account_security_state),
+    settings: PasswordResetSettings = Depends(get_password_reset_settings),
+    email: EmailSettings = Depends(get_email_settings),
+    clock: Clock = Depends(get_clock),
+) -> PasswordResetService:
+    return PasswordResetService(
+        settings=settings,
+        email_available=email.deliverable,
+        tokens=manager.database[PASSWORD_RESET_TOKENS_COLLECTION],
+        requests=manager.database[PASSWORD_RESET_REQUESTS_COLLECTION],
+        state=state,
+        users=users,
+        hasher=hasher,
+        clock=clock,
     )
 
 

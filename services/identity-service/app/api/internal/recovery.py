@@ -16,12 +16,17 @@ import jwt
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from typing import Any, Literal
+
 from app.api.v1.dependencies import (
     get_authentication_service,
     get_holder_wallet_repository,
     get_managed_key_repository,
     get_managed_key_service,
+    get_notification_dispatcher,
+    get_security_notifier,
 )
+from app.application.services.security_notifications import NoticeKind, SecurityNotifier
 from app.application.ports.key_management import ManagedKeyRepository
 from app.application.services.authentication_service import (
     AuthenticationService,
@@ -69,6 +74,12 @@ class DidCustodyRequest(_Strict):
     did: str = Field(min_length=8, max_length=2048)
 
 
+class RecoveryNoticeRequest(_Strict):
+    event: Literal["RECOVERY_REQUESTED"]
+    wallet_id: str = Field(alias="walletId", pattern=_WALLET_PATTERN)
+    request_id: str = Field(alias="requestId", pattern=r"^[A-Za-z0-9_:.-]{8,128}$")
+
+
 def _subject_of(token: str, *, scope: str) -> str:
     """Reads the grant's subject, then verifies the grant for that subject."""
     try:
@@ -104,6 +115,34 @@ def check_session(
             issued_at=datetime.fromtimestamp(payload.issued_at, UTC),
         )
     }
+
+
+@router.post("/notifications", status_code=status.HTTP_202_ACCEPTED, include_in_schema=False)
+def recovery_notice(
+    payload: RecoveryNoticeRequest,
+    token: str = Depends(_token),
+    notifier: SecurityNotifier = Depends(get_security_notifier),
+    dispatcher: Any = Depends(get_notification_dispatcher),
+) -> Response:
+    """The recovery service tells the wallet owner, by e-mail, that a recovery was requested.
+
+    The grant names the owner, the wallet and the request, with the narrow scope "account:notify";
+    the e-mail itself goes out off the request path and never blocks the recovery.
+    """
+    try:
+        subject = str(jwt.decode(token, options={"verify_signature": False})["sub"])
+        _verifier.verify(
+            token,
+            scope="account:notify",
+            wallet_id=payload.wallet_id,
+            owner_user_id=subject,
+            request_id=payload.request_id,
+            checked_at=datetime.now(UTC),
+        )
+    except (KeyError, jwt.PyJWTError, RecoveryGrantError) as error:
+        raise HTTPException(status_code=401, detail="Recovery grant is invalid.") from error
+    dispatcher.submit(notifier.notify, subject, NoticeKind.RECOVERY_REQUESTED)
+    return Response(status_code=status.HTTP_202_ACCEPTED)
 
 
 @router.post("/dids/custody", include_in_schema=False)
@@ -160,6 +199,8 @@ def recover_managed_key(
     authentication: AuthenticationService = Depends(
         get_authentication_service
     ),
+    notifier: SecurityNotifier = Depends(get_security_notifier),
+    dispatcher: Any = Depends(get_notification_dispatcher),
 ) -> ManagedKeyRecoveryResponse:
     if idempotency_key != f"recovery:{payload.recovery_request_id}":
         raise HTTPException(status_code=409, detail="Recovery idempotency key is invalid.")
@@ -186,6 +227,7 @@ def recover_managed_key(
         payload.owner_user_id,
         reason="guardian_recovery_completed",
     )
+    dispatcher.submit(notifier.notify, payload.owner_user_id, NoticeKind.RECOVERY_COMPLETED)
     return ManagedKeyRecoveryResponse(
         predecessor_key_id=predecessor.key_id,
         successor_key_id=successor.key_id,

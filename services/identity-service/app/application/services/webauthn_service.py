@@ -1,9 +1,16 @@
 """WebAuthn registration and step-up. All ceremony checks (challenge, origin,
-RP ID, user verification, signature, counter) are done by py_webauthn."""
+RP ID, user verification, signature, counter) are done by py_webauthn.
+
+Also lets an account owner list, rename and remove their own security keys and
+passkeys. These are WebAuthn sign-in authenticators only: the Holder Wallet's
+SSI signing keys live elsewhere (holder wallet and managed-key services) and
+nothing here reads, changes or deletes them."""
 
 import base64
+import hashlib
 import json
 import os
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -31,6 +38,11 @@ from app.application.services.step_up_service import (
 )
 from app.config.environment_policy import is_production_like
 from app.domain.auth import AuthenticatedPrincipal
+from app.domain.exceptions import (
+    AuthenticatorNotFoundError,
+    FactorStateConflictError,
+    LastFactorError,
+)
 from app.domain.persistence import (
     PersistenceConfigurationError,
     PersistenceUnavailableError,
@@ -39,7 +51,33 @@ from app.domain.persistence import (
 
 WEBAUTHN_CREDENTIALS_COLLECTION = "webauthn_credentials"
 WEBAUTHN_CHALLENGES_COLLECTION = "webauthn_challenges"
+ACCOUNT_FACTOR_LOCKS_COLLECTION = "account_factor_locks"
 _CHALLENGE_LIFETIME = timedelta(minutes=5)
+_KNOWN_TRANSPORTS = {"usb", "nfc", "ble", "internal", "hybrid", "smart-card", "cable"}
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+DEFAULT_KEY_NAME = "Security key"
+
+
+def credential_ref(credential_id: str) -> str:
+    """A stable, opaque handle for one stored credential (the raw credential id never leaves the API)."""
+    return hashlib.sha256(credential_id.encode()).hexdigest()[:32]
+
+
+def clean_key_name(value: str | None) -> str:
+    name = " ".join(_CONTROL.sub(" ", value or "").split())[:64]
+    return name or DEFAULT_KEY_NAME
+
+
+def key_kind(document: Mapping[str, Any]) -> str:
+    """What the authenticator said about itself at registration; older records say nothing."""
+    if document.get("backedUp") or document.get("deviceType") == "multi_device":
+        return "synced_passkey"
+    transports = set(document.get("transports") or ())
+    if transports & {"internal", "hybrid"}:
+        return "device_passkey"
+    if transports & {"usb", "nfc", "ble", "smart-card"}:
+        return "security_key"
+    return "authenticator"
 
 
 @dataclass(frozen=True)
@@ -90,12 +128,14 @@ class WebAuthnService:
         settings: WebAuthnSettings,
         step_up: StepUpService,
         clock: Callable[[], datetime],
+        factor_locks: Collection[dict[str, Any]] | None = None,
     ) -> None:
         self._credentials = credentials
         self._challenges = challenges
         self._settings = settings
         self._step_up = step_up
         self._clock = clock
+        self._factor_locks = factor_locks
 
     @property
     def configured(self) -> bool:
@@ -137,6 +177,8 @@ class WebAuthnService:
         self,
         principal: AuthenticatedPrincipal,
         credential: Mapping[str, Any],
+        *,
+        name: str | None = None,
     ) -> None:
         self._require_configured()
         challenge = self._take_challenge(principal, purpose="register")
@@ -152,6 +194,12 @@ class WebAuthnService:
             raise StepUpRequiredError(
                 "The authenticator response was not accepted."
             ) from error
+        response = credential.get("response")
+        reported = response.get("transports") if isinstance(response, Mapping) else None
+        transports = sorted(
+            {item for item in reported if isinstance(item, str) and item in _KNOWN_TRANSPORTS}
+        ) if isinstance(reported, list) else []
+        device_type = getattr(verified, "credential_device_type", None)
         try:
             self._credentials.insert_one(
                 {
@@ -160,6 +208,12 @@ class WebAuthnService:
                     "publicKey": _b64(verified.credential_public_key),
                     "signCount": verified.sign_count,
                     "createdAt": self._now(),
+                    # Display data only; never used to decide a ceremony.
+                    "name": clean_key_name(name),
+                    "transports": transports,
+                    "deviceType": getattr(device_type, "value", device_type),
+                    "backedUp": bool(getattr(verified, "credential_backed_up", False)),
+                    "lastUsedAt": None,
                 }
             )
         except DuplicateKeyError as error:
@@ -237,7 +291,7 @@ class WebAuthnService:
             ) from error
         self._credentials.update_one(
             {"_id": stored["_id"]},
-            {"$set": {"signCount": verified.new_sign_count}},
+            {"$set": {"signCount": verified.new_sign_count, "lastUsedAt": self._now()}},
         )
         return self._step_up.mint_token(
             principal,
@@ -245,6 +299,97 @@ class WebAuthnService:
             resource=resource,
             method="webauthn",
         )
+
+    # --- Owner's own security keys: list, rename, remove -------------------------
+
+    def list_credentials(self, user_id: str) -> list[dict[str, Any]]:
+        """Display data only: no public key, counter or raw credential id."""
+        return [
+            {
+                "id": credential_ref(item["_id"]),
+                "name": clean_key_name(item.get("name")),
+                "kind": key_kind(item),
+                "created_at": item.get("createdAt"),
+                "last_used_at": item.get("lastUsedAt"),
+            }
+            for item in sorted(self._owned(user_id), key=lambda doc: str(doc.get("createdAt") or ""))
+        ]
+
+    def credential_count(self, user_id: str) -> int:
+        return len(self._owned(user_id))
+
+    def rename_credential(self, user_id: str, ref: str, name: str) -> dict[str, Any]:
+        stored = self._find_owned(user_id, ref)
+        try:
+            self._credentials.update_one(
+                {"_id": stored["_id"], "userId": user_id},
+                {"$set": {"name": clean_key_name(name)}},
+            )
+        except PyMongoError as error:
+            raise _unavailable() from error
+        return next(item for item in self.list_credentials(user_id) if item["id"] == ref)
+
+    def remove_credential(
+        self,
+        principal: AuthenticatedPrincipal,
+        ref: str,
+        *,
+        totp_enrolled: bool,
+        step_up_check: Callable[[], None],
+    ) -> None:
+        """Remove one of the caller's own keys, never the last second factor.
+
+        Order: ownership (404 for a key that is not theirs, so nobody learns
+        about others' keys), last-factor rule, the single-use step-up token,
+        then a compare-and-set on the account's factor version so that two
+        concurrent removals cannot together take away the last factors, and
+        finally the delete, which is scoped to the owner as well.
+        """
+        stored = self._find_owned(principal.id, ref)
+        version = self._factor_version(principal.id)
+        remaining = self.credential_count(principal.id) - 1 + (1 if totp_enrolled else 0)
+        if remaining < 1:
+            raise LastFactorError()
+        step_up_check()
+        self._claim_factor_version(principal.id, version)
+        try:
+            result = self._credentials.delete_one({"_id": stored["_id"], "userId": principal.id})
+        except PyMongoError as error:
+            raise _unavailable() from error
+        if getattr(result, "deleted_count", 0) != 1:
+            raise AuthenticatorNotFoundError()
+
+    def _find_owned(self, user_id: str, ref: str) -> dict[str, Any]:
+        for item in self._owned(user_id):
+            if credential_ref(item["_id"]) == ref:
+                return item
+        raise AuthenticatorNotFoundError()
+
+    def _factor_version(self, user_id: str) -> int:
+        if self._factor_locks is None:
+            raise PersistenceConfigurationError("Authenticator removal needs its lock collection.")
+        try:
+            document = self._factor_locks.find_one({"_id": user_id})
+        except PyMongoError as error:
+            raise _unavailable() from error
+        return int(document["version"]) if document else 0
+
+    def _claim_factor_version(self, user_id: str, version: int) -> None:
+        assert self._factor_locks is not None
+        try:
+            if version == 0:
+                self._factor_locks.insert_one({"_id": user_id, "version": 1, "updatedAt": self._now()})
+                return
+            result = self._factor_locks.update_one(
+                {"_id": user_id, "version": version},
+                {"$set": {"version": version + 1, "updatedAt": self._now()}},
+            )
+        except DuplicateKeyError as error:
+            raise FactorStateConflictError() from error
+        except PyMongoError as error:
+            raise _unavailable() from error
+        if result.matched_count != 1:
+            raise FactorStateConflictError()
 
     def _owned(self, user_id: str) -> list[dict[str, Any]]:
         try:

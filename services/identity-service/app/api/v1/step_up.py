@@ -2,22 +2,29 @@
 
 import logging
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header, Path, Response
 from pydantic import Field
 
 from app.api.v1.dependencies import (
+    get_account_security_state,
     get_audit_event_repository,
     get_authentication_service,
     get_current_principal,
     get_dual_control_service,
+    get_notification_dispatcher,
+    get_security_notifier,
     get_step_up_service,
+    get_webauthn_service,
     require_permission,
 )
+from app.application.services.password_reset_service import AccountSecurityState
+from app.application.services.security_notifications import NoticeKind, SecurityNotifier
 from app.application.services.authentication_service import (
     AuthenticationService,
 )
+from app.application.services.webauthn_service import WebAuthnService
 from app.application.services.dual_control_service import (
     DualControlOperation,
     DualControlService,
@@ -45,6 +52,8 @@ class MfaStatusResponse(ApiModel):
     required: bool
     enrolled: bool
     method: str | None
+    # Additive field; older clients ignore it.
+    factor_binding_step_up_required: bool = False
 
 
 class TotpEnrollRequest(ApiModel):
@@ -118,19 +127,28 @@ class DualControlListResponse(ApiModel):
 def mfa_status(
     principal: AuthenticatedPrincipal = Depends(get_current_principal),
     service: StepUpService = Depends(get_step_up_service),
+    state: AccountSecurityState = Depends(get_account_security_state),
 ) -> MfaStatusResponse:
-    return MfaStatusResponse(**service.status(principal.id))
+    status = service.status(principal.id)
+    # After an e-mail password reset, binding needs an existing factor for this
+    # account even where the deployment-wide setting is off.
+    if not status["factor_binding_step_up_required"] and state.factor_change_held(principal.id):
+        status = {**status, "factor_binding_step_up_required": True}
+    return MfaStatusResponse(**status)
 
 
 @router.post("/auth/mfa/totp", response_model=TotpEnrollResponse)
 def begin_totp_enrollment(
     payload: TotpEnrollRequest,
     response: Response,
+    step_up_token: Annotated[str | None, Header(alias="X-Step-Up-Token")] = None,
     principal: AuthenticatedPrincipal = Depends(get_current_principal),
     authentication: AuthenticationService = Depends(
         get_authentication_service
     ),
     service: StepUpService = Depends(get_step_up_service),
+    webauthn: WebAuthnService = Depends(get_webauthn_service),
+    state: AccountSecurityState = Depends(get_account_security_state),
 ) -> TotpEnrollResponse:
     # A stolen session alone must not be able to enroll its own authenticator.
     # Not a 401: the gateway ends the session on 401, and a mistyped password
@@ -142,6 +160,17 @@ def begin_totp_enrollment(
         )
     except InvalidCredentialsError as error:
         raise StepUpRequiredError("The password is not correct.") from error
+    # Replacing a confirmed TOTP already needs its current code (begin_enrollment).
+    # Adding TOTP next to a security key needs proof with that key when enabled,
+    # and always for a while after an e-mail password reset.
+    held = state.factor_change_held(principal.id)
+    if (service.factor_binding_required or held) and not service.status(principal.id)["enrolled"]:
+        service.require_for_factor_binding(
+            principal,
+            step_up_token,
+            has_existing_factor=webauthn.configured and webauthn.enrolled(principal.id),
+            enforce=held,
+        )
     enrollment = service.begin_enrollment(
         principal,
         current_code=payload.current_code,
@@ -158,8 +187,15 @@ def confirm_totp_enrollment(
     payload: TotpConfirmRequest,
     principal: AuthenticatedPrincipal = Depends(get_current_principal),
     service: StepUpService = Depends(get_step_up_service),
+    audit_events: AuditEventRepository = Depends(get_audit_event_repository),
+    notifier: SecurityNotifier = Depends(get_security_notifier),
+    dispatcher: Any = Depends(get_notification_dispatcher),
 ) -> MfaStatusResponse:
     service.confirm_enrollment(principal, code=payload.code)
+    record_account_security_event(
+        audit_events, AuditEventType.AUTHENTICATOR_BOUND, principal.id, method="totp"
+    )
+    dispatcher.submit(notifier.notify, principal.id, NoticeKind.TOTP_ADDED)
     return MfaStatusResponse(**service.status(principal.id))
 
 
@@ -177,6 +213,27 @@ def _audit_step_up(
         ))
     except Exception as error:
         _LOGGER.warning("Step-up audit event was not written (%s)", type(error).__name__)
+
+
+def record_account_security_event(
+    audit_events: AuditEventRepository,
+    event_type: AuditEventType,
+    user_id: str,
+    *,
+    method: str | None = None,
+) -> None:
+    """Audit an account-security change. No secret, code or credential content is stored;
+    a failed write is logged and never undoes or blocks the change itself."""
+    now = datetime.now(UTC)
+    try:
+        audit_events.append(AuditEvent(
+            id=new_object_id(), event_type=event_type, subject_id=user_id,
+            actor_id=user_id, correlation_id=None,
+            metadata={"method": method} if method else {},
+            created_at=now, updated_at=now, version=1,
+        ))
+    except Exception as error:
+        _LOGGER.warning("Account security audit event was not written (%s)", type(error).__name__)
 
 
 @router.post("/auth/step-up", response_model=StepUpResponse)
