@@ -1,0 +1,55 @@
+# Production overlay for the root docker-compose.yml. Prepared, not deployed.
+#
+#   docker compose --env-file <secret-store export> -f docker-compose.yml \
+#     -f infrastructure/production/docker-compose.production.yml config --format json > compose.json
+#
+# Check the result with the production preflight (identity-service: python -m app.tools.production_preflight
+# --env-file ... --compose-json compose.json) before anything is started. It only changes container settings:
+# internal services publish no host port, every container gets a memory limit, the web container gets a health
+# check. TLS termination, MongoDB TLS, image digests and secrets come from the owner (see README.md).
+
+services:
+  web:
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits: { memory: 256M }
+
+  api-gateway:
+    deploy:
+      resources:
+        limits: { memory: 512M }
+
+  identity-service:
+    ports: !reset []
+    deploy:
+      resources:
+        limits: { memory: 1G }
+
+  fraud-service:
+    ports: !reset []
+    deploy:
+      resources:
+        limits: { memory: 512M }
+
+  recovery-service:
+    ports: !reset []
+    deploy:
+      resources:
+        limits: { memory: 512M }
+
+  mongodb:
+    ports: !reset []
+    deploy:
+      resources:
+        limits: { memory: 2G }
+
+  redis:
+    ports: !reset []
+    deploy:
+      resources:
+        limits: { memory: 256M }

@@ -107,8 +107,10 @@ def read_env_file(path: Path) -> dict[str, str]:
 
 
 def _https(url: str) -> bool:
+    """An https URL with a real host name; template hosts (*.invalid, "replace") never count."""
     parts = urlsplit(url.strip())
-    return parts.scheme == "https" and bool(parts.hostname)
+    host = (parts.hostname or "").casefold()
+    return parts.scheme == "https" and bool(host) and not host.endswith(".invalid") and "replace" not in host
 
 
 def _flag(values: Mapping[str, str], name: str, default: str = "false") -> bool:

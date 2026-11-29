@@ -252,3 +252,32 @@ def test_output_never_contains_values_and_exit_codes_follow_the_verdict(tmp_path
     for value in secret_like:
         assert value not in printed
     assert '"verdict": "NOT_READY"' in printed
+
+
+def _production_template() -> Path:
+    template = Path(__file__).resolve().parents[4] / "infrastructure" / "production" / "production.env.example"
+    if not template.exists():
+        pytest.skip("repository root not mounted")
+    return template
+
+
+def test_the_production_template_names_every_setting_the_preflight_needs_and_is_refused_as_it_is() -> None:
+    template = read_env_file(_production_template())
+    missing = sorted(set(GOOD) - set(template))
+    assert missing == []
+    checks = run_checks(template)
+    assert verdict(checks) == "FAIL"
+    failed = {c.name for c in checks if c.outcome == FAIL}
+    assert "IDENTITY_AUTH_JWT_SECRET set, at least 32 characters, not a placeholder" in failed
+    assert "MONGO_APP_PASSWORD set, at least 20 characters, not a placeholder" in failed
+    assert "WebAuthn origin uses HTTPS" in failed  # the .invalid template domain never counts as a real origin
+    passed = {c.name for c in checks if c.outcome == PASS}
+    assert "account-based login throttle enabled" in passed
+    assert "development key provider is not enabled" in passed
+
+
+def test_template_domains_never_count_as_https_origins() -> None:
+    for origin in ("https://ssi.replace-with-public-domain.invalid", "https://replace.me.example.org"):
+        result = outcomes({**GOOD, "IDENTITY_WEBAUTHN_ORIGIN": origin, "IDENTITY_WEB_ORIGIN": origin})
+        assert result["WebAuthn origin uses HTTPS"] == FAIL
+        assert result["web origin uses HTTPS"] == FAIL
