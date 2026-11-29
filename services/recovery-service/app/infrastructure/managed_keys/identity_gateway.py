@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from secrets import token_urlsafe
@@ -20,6 +21,7 @@ from app.domain.recovery import (
 
 
 Clock = Callable[[], datetime]
+_LOGGER = logging.getLogger(__name__)
 
 
 class IdentityManagedKeyRecoveryGateway(ManagedKeyRecoveryGateway):
@@ -81,6 +83,33 @@ class IdentityManagedKeyRecoveryGateway(ManagedKeyRecoveryGateway):
             raise RecoveryConflictError(
                 "A Guardian key must not be held by the platform."
             )
+
+    def notify_owner(
+        self,
+        *,
+        event: str,
+        wallet_id: str,
+        owner_user_id: str,
+        request_id: str,
+    ) -> None:
+        """Asks identity to e-mail the wallet owner (scope "account:notify"). Never blocks a recovery."""
+        token = self._assertion(
+            scope="account:notify",
+            wallet_id=wallet_id,
+            owner_user_id=owner_user_id,
+            request_id=request_id,
+        )
+        try:
+            response = self._client.post(
+                "/internal/v1/recovery/notifications",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"event": event, "walletId": wallet_id, "requestId": request_id},
+            )
+        except httpx.HTTPError as error:
+            _LOGGER.warning("Recovery owner notice was not delivered to identity (%s)", type(error).__name__)
+            return
+        if response.status_code != 202:
+            _LOGGER.warning("Identity refused the recovery owner notice (HTTP %s)", response.status_code)
 
     def require_active_session(
         self,

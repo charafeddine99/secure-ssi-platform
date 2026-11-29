@@ -1738,6 +1738,20 @@ class RecoveryService:
                     created_at=at,
                 )
             )
+        if event_type is RecoveryAuditEventType.RECOVERY_REQUESTED and request is not None:
+            # The owner also gets an e-mail through identity's single notice channel. In-app notices
+            # above are the record; the e-mail is best effort and never blocks or undoes the request.
+            notify = getattr(self._managed_keys, "notify_owner", None)
+            if notify is not None:
+                try:
+                    notify(
+                        event="RECOVERY_REQUESTED",
+                        wallet_id=request.wallet_id,
+                        owner_user_id=request.owner_user_id,
+                        request_id=aggregate_id,
+                    )
+                except Exception as error:  # noqa: BLE001
+                    _LOGGER.warning("Recovery owner e-mail was not requested (%s)", type(error).__name__)
 
     def list_notifications(
         self, principal: RecoveryPrincipal, *, limit: int = 50

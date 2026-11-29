@@ -39,3 +39,14 @@ class ManagedKeyRecoveryGateway:
         reason: RecoveryReason,
     ) -> ManagedKeyRecoveryOutcome:
         raise NotImplementedError
+
+    def notify_owner(
+        self,
+        *,
+        event: str,
+        wallet_id: str,
+        owner_user_id: str,
+        request_id: str,
+    ) -> None:
+        """Ask the identity service to e-mail the wallet owner. Best effort; never raises."""
+        return None
