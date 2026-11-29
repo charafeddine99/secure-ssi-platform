@@ -93,6 +93,7 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
             "/api/v1/auth/login",
             "/api/v1/identity/auth/login",
             "/api/v1/identity/auth/token",
+            "/api/v1/identity/auth/password-reset",
             "/api/v1/identity/auth/register",
             "/api/v1/oid4vci/token",
             "/api/v1/oid4vci/credential",

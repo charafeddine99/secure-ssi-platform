@@ -14,6 +14,8 @@ from app.core.session import (
     session_token,
     set_session_cookie,
 )
+from app.core.spray_guard import SPRAY_GUARD
+from app.core.telemetry import client_address
 
 router = APIRouter(prefix="/api/v1", tags=["API Gateway Facade & Proxy"])
 
@@ -305,7 +307,26 @@ async def get_system_status():
 async def proxy_identity(path: str, request: Request):
     normalized = path.lstrip("/")
     target = f"{IDENTITY_SERVICE_URL}/api/v1/{normalized}"
+    sign_in = request.method == "POST" and normalized == "auth/token" and SPRAY_GUARD.enabled
+    if sign_in:
+        # Password-spraying guard (GATEWAY_LOGIN_SPRAY_GUARD_ENABLED): pauses one source's sign-in after many
+        # different accounts failed from it; the per-IP rate limit and per-account throttle still apply.
+        source = client_address(request)
+        account = SPRAY_GUARD.account_ref(await request.body())
+        wait = SPRAY_GUARD.retry_after(source, account)
+        if wait is not None:
+            correlation_id = getattr(request.state, "correlation_id", str(uuid.uuid4()))
+            paused = error_response(
+                "SIGN_IN_PAUSED",
+                "Too many failed sign-ins from this network. Try again later.",
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                correlation_id,
+            )
+            paused.headers["Retry-After"] = str(wait)
+            return paused
     resp = await forward_request(target, request)
+    if sign_in:
+        SPRAY_GUARD.record(source, account, resp.status_code)
     if request.method == "POST" and is_web_client(request):
         if normalized == "auth/token" and resp.status_code == status.HTTP_200_OK:
             return move_token_to_cookie(resp)
