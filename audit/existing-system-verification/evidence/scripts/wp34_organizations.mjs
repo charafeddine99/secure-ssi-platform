@@ -46,7 +46,7 @@ try {
   report("the invited address joins with the given role", joined.status === 200 && joined.data.roles.join() === "ISSUER_OPERATOR");
   report("the invitation works once", (await as.bob("POST", "/api/v1/identity/organization-invitations/accept", { invitationCode: inv.data.invitationCode })).status === 400);
   report("an operator cannot invite", (await as.bob("POST", `/api/v1/identity/organizations/${org}/invitations`, { email: email("mallory"), roles: ["ORG_ADMIN"] })).status === 403);
-  const cap = await as.alice("POST", `/api/v1/identity/organizations/${org}/capabilities`, { type: "ISSUER", credentialTypes: ["UniversityDegree"], purpose: "diplomas" });
+  const cap = await as.alice("POST", `/api/v1/identity/organizations/${org}/capabilities`, { type: "ISSUER", credentialTypes: ["UniversityDegree"], purpose: "diplomas", issuerDid: `did:web:uni-${run}.wp34.test` });
   report("an issuer capability starts PENDING", cap.status === 201 && cap.data.status === "PENDING");
   report("the organization cannot approve its own capability", (await as.alice("POST", `/api/v1/identity/trust-review/capabilities/${cap.data.capabilityId}/decision`, { decision: "APPROVE", note: "self" })).status === 403);
   const capOk = await as.rev("POST", `/api/v1/identity/trust-review/capabilities/${cap.data.capabilityId}/decision`, { decision: "APPROVE", note: "approved" }, await stepUp(as.rev, "trust-review.decide", cap.data.capabilityId));

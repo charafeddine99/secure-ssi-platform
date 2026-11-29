@@ -185,6 +185,49 @@ class OrganizationService:
             raise OrganizationStateError(f"The organization has no active {capability_type.value.lower()} capability.")
         return organization, membership
 
+    def acting_scope(self, principal: AuthenticatedPrincipal, permission: OrgPermission,
+                     organization_id: str | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+        """The organization and ACTIVE capability a person acts for in an issuer or verifier operation.
+
+        ``organization_id`` is only a selector: every check of ``access`` runs again. Without it, the
+        organizations whose ACTIVE membership grants ``permission`` are tried; exactly one must pass,
+        otherwise the caller has to choose. The capability's DID (issuer) or client id (verifier) then
+        decides which resources the caller may touch.
+        """
+        capability_type = CAPABILITY_FOR_PERMISSION.get(permission)
+        if capability_type is None:
+            raise ValueError(f"{permission} is not an issuer or verifier permission.")
+        if organization_id is not None:
+            candidates = [organization_id]
+        else:
+            candidates = [membership["organizationId"] for membership in self._db[MEMBERSHIPS].find(
+                {"userId": principal.id, "status": MembershipStatus.ACTIVE.value})
+                if permission in permissions_for(membership["roles"])]
+            if not candidates:
+                raise OrganizationForbiddenError(
+                    f"This needs an approved organization with an active {capability_type.value.lower()} "
+                    "capability and a role in it that allows the operation.")
+        passing: list[dict[str, Any]] = []
+        first_error: Exception | None = None
+        for candidate in sorted(set(candidates)):
+            try:
+                passing.append(self.access(principal, candidate, permission)[0])
+            except (OrganizationNotFoundError, OrganizationForbiddenError, OrganizationStateError) as error:
+                first_error = first_error or error
+        if not passing:
+            assert first_error is not None
+            raise first_error
+        if len(passing) > 1:
+            raise OrganizationStateError(
+                "You act for several organizations here; choose one with the organizationId parameter.")
+        organization = passing[0]
+        capability = self._db[CAPABILITIES].find_one({
+            "organizationId": organization["_id"], "type": capability_type.value,
+            "status": CapabilityStatus.ACTIVE.value})
+        if capability is None:  # removed between the two reads
+            raise OrganizationStateError(f"The organization has no active {capability_type.value.lower()} capability.")
+        return organization, capability
+
     def get(self, principal: AuthenticatedPrincipal, organization_id: str) -> dict[str, Any]:
         membership = self._db[MEMBERSHIPS].find_one({"organizationId": organization_id, "userId": principal.id})
         organization = self._db[ORGANIZATIONS].find_one({"_id": organization_id})
@@ -388,6 +431,8 @@ class OrganizationService:
             raise OrganizationStateError(f"Cannot {decision.lower()} a capability that is {capability['status'].lower()}.")
         if decision in {"APPROVE", "REINSTATE"} and (organization is None or organization["status"] != "ACTIVE"):
             raise OrganizationStateError("Only an active organization can hold an active capability.")
+        if decision in {"APPROVE", "REINSTATE"}:
+            self._require_unique_identity(capability)
         new_status = allowed[decision][1]
         now = self._now()
         result = self._db[CAPABILITIES].update_one(
@@ -400,6 +445,22 @@ class OrganizationService:
                      {"organizationId": capability["organizationId"], "capability": capability["type"],
                       "decision": decision})
         return {**capability, "status": new_status}
+
+    def _require_unique_identity(self, capability: dict[str, Any]) -> None:
+        """An active capability names who signs or who asks: one DID or client id, one organization."""
+        details = capability.get("details") or {}
+        if capability["type"] == CapabilityType.ISSUER.value:
+            field, value = "details.issuerDid", details.get("issuerDid")
+            # Credentials are signed under did:web (see issuer_scope); without one the capability cannot issue.
+            if not isinstance(value, str) or not value.startswith("did:web:") or len(value) <= len("did:web:"):
+                raise OrganizationStateError("An issuer capability needs the organization's did:web identifier.")
+        else:
+            field, value = "details.clientId", details.get("clientId")
+        if self._db[CAPABILITIES].find_one({
+            "type": capability["type"], field: value, "status": CapabilityStatus.ACTIVE.value,
+            "organizationId": {"$ne": capability["organizationId"]},
+        }) is not None:
+            raise OrganizationStateError("Another organization already holds this identifier.")
 
     def _not_involved(self, reviewer: AuthenticatedPrincipal, organization_id: str, organization: dict | None) -> None:
         applicant = (organization or {}).get("application", {}).get("applicantUserId")

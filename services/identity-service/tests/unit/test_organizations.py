@@ -179,7 +179,8 @@ def test_last_administrator_stays(world: World) -> None:
 def test_capabilities_are_approved_by_the_platform_not_by_the_organization(world: World) -> None:
     org = world.active_org()
     requested = world.as_(ALICE).post(f"/api/v1/organizations/{org}/capabilities", json={
-        "type": "ISSUER", "credentialTypes": ["UniversityDegree"], "purpose": "Diplomas for graduates"})
+        "type": "ISSUER", "credentialTypes": ["UniversityDegree"], "purpose": "Diplomas for graduates",
+        "issuerDid": "did:web:uni.example"})
     assert requested.status_code == 201 and requested.json()["status"] == "PENDING"
     cap = requested.json()["capabilityId"]
     assert world.as_(ALICE).post(f"/api/v1/trust-review/capabilities/{cap}/decision", json={"decision": "APPROVE", "note": "self"}).status_code == 403
