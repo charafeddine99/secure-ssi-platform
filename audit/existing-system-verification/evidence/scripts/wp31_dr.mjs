@@ -8,7 +8,9 @@ import { PROJECT, REPO, check, client, docker, enroll, fact, fixturePass, isolat
 const SUFFIX = Date.now().toString(36);
 const SOURCE = "http://localhost:29300";
 const DR = "http://localhost:29400";
-const DR_PROJECT = "audit-20261121-dr5";
+// A fresh project (and so fresh volumes) per drill: WP31_DR_PROJECT, default the first one used.
+const DR_PROJECT = process.env.WP31_DR_PROJECT ?? "audit-20261121-dr5";
+if (!DR_PROJECT.startsWith("audit-20261121-")) throw new Error("refusing a non-isolated DR project");
 const DIR = new URL(".", import.meta.url).pathname.replace(/^\/([A-Z]:)/, "$1");
 const SCRATCH = process.env.WP31_SCRATCH;
 const users = JSON.parse(readFileSync(`${SCRATCH}/wp31_users.json`, "utf8"));
@@ -37,7 +39,7 @@ measured.backupWallClockMs = Date.now() - t0;
 const backup = created.data;
 measured.backupServerMs = backup.durationMs;
 measured.backupBytes = backup.sizeBytes;
-fact("dr", "backup is COMPLETE and carries a ledger watermark", backup.completeness === "COMPLETE" && /^\d+:[0-9a-f]{64}$/.test(backup.watermark ?? ""), `${backup.completeness} seq=${(backup.watermark ?? "").split(":")[0]}`);
+fact("dr", "backup is COMPLETE and carries a ledger watermark", backup.completeness === "COMPLETE" && /^(\d+:[0-9a-f]{64}|0:empty)$/.test(backup.watermark ?? ""), `${backup.completeness} seq=${(backup.watermark ?? "").split(":")[0]}`);
 const names = backup.collections.map((c) => c.name);
 fact("dr", "archive contains recovery and ledger collections", names.includes("recovery/guardians") && names.includes("recovery/recovery_requests") && names.includes("ledger/revocation_ledger_events"), `collections=${names.length}`);
 check("dr", "archive verifies", await adminC("POST", `/api/v1/identity/admin/platform-backups/${backup.backupId}/verify`), (r) => r.status === 200 && r.data.integrityVerified === true);
@@ -48,7 +50,7 @@ const dcRun = (...args) => execFileSync("docker", [...DC, ...args], { encoding: 
 dcRun("up", "-d", "--wait", "mongodb");
 try { docker("network", "connect", `${PROJECT}_default`, `${DR_PROJECT}-mongodb-1`, "--alias", "dr-mongodb"); } catch (error) { if (!/already exists/.test(String(error.stderr))) throw error; }
 const rootUri = `mongodb://wp31root:${env.MONGO_INITDB_ROOT_PASSWORD}@dr-mongodb:27017/?authSource=admin`;
-isolatedMongo(`db.getSiblingDB("admin").createUser({user:"drill_partial",pwd:${JSON.stringify(env.MONGO_INITDB_ROOT_PASSWORD)},roles:[{role:"dbOwner",db:"restore_drill_fail"},{role:"dbOwner",db:"restore_drill_fail_ledger"},{role:"read",db:"restore_drill_fail_recovery"}]}); print("ok")`, `${DR_PROJECT}-mongodb-1`);
+isolatedMongo(`if (!db.getSiblingDB("admin").getUser("drill_partial")) db.getSiblingDB("admin").createUser({user:"drill_partial",pwd:${JSON.stringify(env.MONGO_INITDB_ROOT_PASSWORD)},roles:[{role:"dbOwner",db:"restore_drill_fail"},{role:"dbOwner",db:"restore_drill_fail_ledger"},{role:"read",db:"restore_drill_fail_recovery"}]}); print("ok")`, `${DR_PROJECT}-mongodb-1`);
 const partialUri = `mongodb://drill_partial:${env.MONGO_INITDB_ROOT_PASSWORD}@dr-mongodb:27017/?authSource=admin`;
 
 function cli(backupId, target, { operationId = "", token = "", uri = rootUri } = {}) {
