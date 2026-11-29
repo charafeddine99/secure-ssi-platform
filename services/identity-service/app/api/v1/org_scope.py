@@ -101,20 +101,36 @@ def issuer_scope(org_permission: OrgPermission, legacy_permission: Permission) -
     return resolve
 
 
-def verifier_scope(legacy_permission: Permission) -> Callable[..., VerifierScope]:
-    def resolve(
-        organization_id: OrganizationSelector = None,
-        principal: AuthenticatedPrincipal = Depends(get_current_principal),
-        enforced: bool = Depends(get_organization_enforcement),
-        authorization: AuthorizationService = Depends(get_authorization_service),
-        organizations: OrganizationService = Depends(get_organization_service),
-    ) -> VerifierScope:
-        if not enforced:
-            authorization.require_permission(principal, legacy_permission)
-            return VerifierScope(principal, principal.id, None, None)
-        organization, capability = organizations.acting_scope(
-            principal, OrgPermission.PRESENTATION_VERIFY, organization_id)
-        return VerifierScope(principal, organization["_id"], organization["_id"],
+@dataclass(frozen=True)
+class VerifierResolver:
+    principal: AuthenticatedPrincipal
+    organization_id: str | None
+    enforced: bool
+    authorization: AuthorizationService
+    organizations: OrganizationService
+
+    def resolve(self, legacy_permission: Permission) -> VerifierScope:
+        if not self.enforced:
+            self.authorization.require_permission(self.principal, legacy_permission)
+            return VerifierScope(self.principal, self.principal.id, None, None)
+        organization, capability = self.organizations.acting_scope(
+            self.principal, OrgPermission.PRESENTATION_VERIFY, self.organization_id)
+        return VerifierScope(self.principal, organization["_id"], organization["_id"],
                              (capability.get("details") or {}).get("clientId"))
+
+
+def get_verifier_resolver(
+    organization_id: OrganizationSelector = None,
+    principal: AuthenticatedPrincipal = Depends(get_current_principal),
+    enforced: bool = Depends(get_organization_enforcement),
+    authorization: AuthorizationService = Depends(get_authorization_service),
+    organizations: OrganizationService = Depends(get_organization_service),
+) -> VerifierResolver:
+    return VerifierResolver(principal, organization_id, enforced, authorization, organizations)
+
+
+def verifier_scope(legacy_permission: Permission) -> Callable[..., VerifierScope]:
+    def resolve(resolver: VerifierResolver = Depends(get_verifier_resolver)) -> VerifierScope:
+        return resolver.resolve(legacy_permission)
 
     return resolve

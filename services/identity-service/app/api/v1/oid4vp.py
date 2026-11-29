@@ -22,6 +22,7 @@ from app.application.services.holder_wallet_service import HolderWalletService
 from app.application.services.presentation_service import HolderPresentationService
 from app.domain.auth import AuthenticatedPrincipal
 from app.domain.permissions import Permission, Role
+from app.api.v1.org_scope import VerifierScope, verifier_scope
 from app.domain.oid4vp import (
     SessionNotFoundError,
     SessionExpiredError,
@@ -179,9 +180,7 @@ def list_verification_sessions(
     request: Request,
     limit: int = 50,
     offset: int = 0,
-    principal: AuthenticatedPrincipal = Depends(
-        require_permission(Permission.PRESENTATIONS_VERIFY)
-    ),
+    scope: VerifierScope = Depends(verifier_scope(Permission.PRESENTATIONS_VERIFY)),
     service: Oid4vpService = Depends(get_oid4vp_service),
 ) -> VerificationSessionListResponse:
     if not 1 <= limit <= 100 or not 0 <= offset <= 10_000:
@@ -189,8 +188,9 @@ def list_verification_sessions(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Verification session pagination is out of range.",
         )
+    # Owner: the account (legacy) or the organization (enforced), never a client-supplied value.
     sessions = service.list_sessions_for_owner(
-        owner_user_id=principal.id,
+        owner_user_id=scope.owner_id,
         limit=limit + 1,
         offset=offset,
     )
@@ -245,16 +245,16 @@ def list_verification_sessions(
 def create_verification_session(
     payload: CreateVerificationSessionRequest,
     request: Request,
-    principal: AuthenticatedPrincipal = Depends(
-        require_permission(Permission.PRESENTATIONS_VERIFY)
-    ),
+    scope: VerifierScope = Depends(verifier_scope(Permission.PRESENTATIONS_VERIFY)),
     service: Oid4vpService = Depends(get_oid4vp_service),
 ) -> VerificationSessionResponse:
     signer = request_object_signer()
     try:
         session = service.create_session(
-            owner_user_id=principal.id,
-            verifier_did=principal.id if principal.id.startswith("did:") else "did:web:verifier.platform.eudi",
+            owner_user_id=scope.owner_id,
+            verifier_did=(
+                scope.principal.id if scope.principal.id.startswith("did:") else "did:web:verifier.platform.eudi"
+            ),
             # Signed requests (JAR): the client_id names the verifier's key.
             client_id=signer.client_id,
             purpose=payload.purpose,
@@ -296,15 +296,13 @@ def create_verification_session(
 def get_verification_session(
     session_id: str,
     request: Request,
-    principal: AuthenticatedPrincipal = Depends(
-        require_permission(Permission.PRESENTATIONS_VERIFY)
-    ),
+    scope: VerifierScope = Depends(verifier_scope(Permission.PRESENTATIONS_VERIFY)),
     service: Oid4vpService = Depends(get_oid4vp_service),
 ) -> VerificationSessionResponse:
     try:
         session = service.get_session_for_owner(
             session_id,
-            owner_user_id=principal.id,
+            owner_user_id=scope.owner_id,
         )
     except SessionNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e

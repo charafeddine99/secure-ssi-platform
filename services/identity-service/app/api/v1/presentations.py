@@ -17,6 +17,7 @@ from app.domain.auth import AuthenticatedPrincipal
 from app.domain.permissions import Permission
 from app.domain.permissions import Role
 from app.domain.exceptions import PermissionDeniedError
+from app.api.v1.org_scope import VerifierScope, verifier_scope
 from app.schemas.credential_api import ApiErrorResponse
 from app.schemas.presentation_api import (
     PresentationCreateRequest,
@@ -121,9 +122,7 @@ def create_presentation(
 def verify_presentation(
     payload: PresentationVerifyRequest,
     request: Request,
-    principal: AuthenticatedPrincipal = Depends(
-        require_permission(Permission.PRESENTATIONS_VERIFY)
-    ),
+    scope: VerifierScope = Depends(verifier_scope(Permission.PRESENTATIONS_VERIFY)),
     service: VerifierPresentationService = Depends(
         get_verifier_presentation_service
     ),
@@ -132,9 +131,11 @@ def verify_presentation(
         payload.presentation,
         expected_challenge=payload.expectedChallenge,
         expected_domain=payload.expectedDomain,
-        actor_id=principal.id,
+        actor_id=scope.principal.id,
         correlation_id=request.state.request_id,
         expected_audience=payload.expectedAudience,
+        # A challenge issued for the organization may be checked by any of its verifiers, nobody else.
+        challenge_owner=scope.owner_id,
     )
     return PresentationVerificationResponse.from_domain(result)
 

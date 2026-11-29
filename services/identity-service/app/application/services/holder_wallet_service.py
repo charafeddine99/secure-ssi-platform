@@ -353,7 +353,9 @@ class PresentationChallengeService:
         issued_by: str,
         lifetime_seconds: int,
         correlation_id: str,
+        actor_id: str | None = None,
     ) -> PresentationChallenge:
+        # issued_by owns the challenge (a person, or their organization); actor_id is who asked, for the audit.
         now = self._now()
         challenge = PresentationChallenge(
             id=self._storage_id_generator(),
@@ -372,7 +374,7 @@ class PresentationChallengeService:
         self._audit.record(
             AuditEventType.CHALLENGE_ISSUED,
             subject_id=stored.challenge_id,
-            actor_id=issued_by,
+            actor_id=actor_id or issued_by,
             correlation_id=correlation_id,
             occurred_at=now,
             aggregate_type="presentation_challenge",
@@ -391,13 +393,14 @@ class PresentationChallengeService:
         challenge_id: str,
         *,
         actor_id: str,
+        owner_id: str | None = None,
     ) -> PresentationChallenge:
         challenge = self._challenges.get(challenge_id)
         if challenge is None:
             raise PresentationChallengeNotFoundError(
                 "The requested challenge was not found."
             )
-        allowed = challenge.issued_by == actor_id
+        allowed = challenge.issued_by in {actor_id, owner_id}
         if not allowed and challenge.requested_holder_did is not None:
             wallet = self._wallets.get_active_by_holder_did(
                 challenge.requested_holder_did
