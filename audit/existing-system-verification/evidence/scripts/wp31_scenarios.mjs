@@ -94,8 +94,12 @@ fact("S6", "a valid presentation is accepted first", (await present(verifier, ho
 await issuer("POST", `/api/v1/identity/credentials/${encodeURIComponent(cred.id)}/revoke`, { reason: "scenario" });
 for (let i = 0; i < 6; i += 1) await present(verifier, holder, wallet, cred);
 fact("S5", "repeated refused presentation calls open a case", Boolean(await waitRule("VP-02")));
-const presented = await counts();
-fact("S6", "the revocation and refusals are visible as events", (presented["credential.revoked"] ?? 0) >= 1 && (presented["oid4vp.request.failure"] ?? 0) >= 5);
+// Events reach intelligence through an asynchronous outbox, so wait for them instead of reading once.
+const seen = (c) => (c["credential.revoked"] ?? 0) >= 1 && (c["oid4vp.request.failure"] ?? 0) >= 5;
+let presented = await counts();
+for (const end = Date.now() + 30_000; !seen(presented) && Date.now() < end; presented = await counts()) await sleep(1_500);
+fact("S6", "the revocation and refusals are visible as events", seen(presented),
+  `revoked=${presented["credential.revoked"] ?? 0} failures=${presented["oid4vp.request.failure"] ?? 0}`);
 
 // ---- S9 function-level authorization probing
 for (let i = 0; i < 11; i += 1) await other("GET", "/api/v1/identity/admin/users");
