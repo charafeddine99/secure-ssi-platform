@@ -59,14 +59,14 @@ try {
   await go("/account/security");
   report("a holder has Account security", /Authenticator/.test(await text()) && /Password/.test(await text()));
 
+  // Public sign-up is personal only (87b09b4): no account-type choice, and issuer or verifier access comes
+  // from an approved organization on the Organizations page.
   await send("Network.clearBrowserCookies");
   await go("/register");
-  await setField("Account type", "issuer"); await sleep(300);
-  await setField("Full name", "Browser Issuer"); await setField("E-mail address", `ui.issuer.${tag}@wp32.test`); await setField("Password", pw);
-  await setField("Organisation", "Synthetic College"); await setField("Why you need this role", "Issue synthetic diplomas");
-  await sleep(200); await shot("register-issuer"); await click("Send application");
-  await waitText("waiting for an administrator");
-  report("an issuer application is received", true);
+  const hasRoleChoice = await ev(`[...document.querySelectorAll("label")].some(l=>/Account type/.test(l.textContent))`);
+  report("the registration page offers no account-type choice", hasRoleChoice === false);
+  report("the registration page points to the Organizations page", /Organizations page/.test(await text()));
+  await shot("register-personal-only");
 
   // The gap the earlier tests hid: an administrator setting up MFA through the page.
   await signIn("admin@example.test", fixturePass("ADMIN"));
@@ -84,20 +84,9 @@ try {
   report("an administrator sets up an authenticator in the page", true);
   await shot("admin-account-security");
   await go("/admin/users");
-  await waitText("Synthetic College");
-  await shot("admin-applications");
-  report("the application appears for the administrator", true);
-  await setField("Decision note", "Checked against the registry"); await sleep(200);
-  await click("Approve");
-  await waitText("Confirm with your authenticator");
-  await setField("Authenticator code", await nextCode(totp)); await sleep(200);
-  await ev(`[...document.querySelectorAll("button[type=submit]")].find(b=>b.textContent.trim()==="Confirm").click()`);
-  await waitText("No applications waiting");
-  report("the administrator approves through the page with step-up", true);
-  await signIn(`ui.issuer.${tag}@wp32.test`, pw);
-  report("the approved issuer signs in to its workspace", (await ev("location.pathname")).startsWith("/issuer"));
   await sleep(1200);
-  report("the issuer has Account security", /Account security/.test(await text()));
+  await shot("admin-users");
+  report("the administrator opens user management", (await ev("location.pathname")).startsWith("/admin/users") && !/Sign in/.test(await text()));
   await signIn("verifier@example.test", fixturePass("VERIFIER"));
   report("the verifier has Account security", /Account security/.test(await text()));
 } catch (error) {
