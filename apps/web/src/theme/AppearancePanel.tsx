@@ -16,9 +16,10 @@ function title(value: string): string {
 
 /** Tabler "Customize" offcanvas: colour mode, accent, base palette, radius and backdrop. */
 export const AppearancePanel: React.FC = () => {
-  const { appearance, update, reset, panelOpen, setPanelOpen } = useAppearance();
+  const { appearance, activeBackdrop, update, reset, panelOpen, setPanelOpen } = useAppearance();
   const panelRef = React.useRef<HTMLDivElement>(null);
   const titleId = React.useId();
+  const isLight = appearance.mode === "light";
 
   React.useEffect(() => {
     if (!panelOpen) return;
@@ -83,13 +84,25 @@ export const AppearancePanel: React.FC = () => {
             </div>
           </fieldset>
 
-          <fieldset>
+          <fieldset disabled={isLight} className={isLight ? "ssi-fieldset-disabled" : undefined}>
             <legend className="form-label">Background</legend>
+            {isLight && (
+              <p className="small text-secondary mb-2">Backgrounds are available in dark mode.</p>
+            )}
             <div className="row g-2">
               {BACKDROP_OPTIONS.map((option) => (
                 <div key={option.value} className="col-6">
                   <label className="form-selectgroup-item w-100">
-                    <input type="radio" name="ssi-backdrop" className="form-selectgroup-input" checked={appearance.backdrop === option.value} onChange={() => update({ backdrop: option.value })} />
+                    <input
+                      type="radio"
+                      name="ssi-backdrop"
+                      className="form-selectgroup-input"
+                      checked={activeBackdrop === option.value}
+                      disabled={isLight}
+                      onChange={() => {
+                        if (!isLight) update({ backdrop: option.value });
+                      }}
+                    />
                     <span className="form-selectgroup-label p-2 d-block text-start">
                       <span className={`ssi-backdrop-preview ssi-backdrop-preview-${option.value}`} aria-hidden="true" />
                       <span className="d-block mt-2 small">{option.label}</span>

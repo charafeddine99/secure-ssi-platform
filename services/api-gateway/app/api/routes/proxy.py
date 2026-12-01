@@ -1,7 +1,11 @@
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 import json
 import uuid
 from typing import Any
 from datetime import datetime, timezone
+import weakref
 import httpx
 from fastapi import APIRouter, Request, Response, status
 from app.core.config import CORS_ORIGINS, IDENTITY_SERVICE_URL, FRAUD_SERVICE_URL, RECOVERY_SERVICE_URL
@@ -19,6 +23,48 @@ router = APIRouter(prefix="/api/v1", tags=["API Gateway Facade & Proxy"])
 MAX_PAYLOAD_BYTES = 1024 * 1024  # 1 MB
 MAX_JSON_DEPTH = 16
 HTTP_413 = getattr(status, "HTTP_413_CONTENT_TOO_LARGE", getattr(status, "HTTP_413_REQUEST_ENTITY_TOO_LARGE", 413))
+
+_REAL_ASYNC_CLIENT = httpx.AsyncClient
+_pooled_clients: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, dict[float, httpx.AsyncClient]
+] = weakref.WeakKeyDictionary()
+
+
+@asynccontextmanager
+async def _http_client(timeout: float = 30.0) -> AsyncIterator[httpx.AsyncClient]:
+    """Reuse pooled AsyncClient instances per event loop and timeout.
+
+    Falls back to instantiating httpx.AsyncClient directly whenever tests
+    monkeypatch proxy.httpx.AsyncClient.
+    """
+    if httpx.AsyncClient is not _REAL_ASYNC_CLIENT:
+        async with httpx.AsyncClient(timeout=timeout) as mocked:
+            yield mocked
+        return
+
+    loop = asyncio.get_running_loop()
+    per_loop = _pooled_clients.setdefault(loop, {})
+    client = per_loop.get(timeout)
+    if client is None or client.is_closed:
+        client = _REAL_ASYNC_CLIENT(
+            timeout=httpx.Timeout(timeout, connect=min(timeout, 5.0)),
+            limits=httpx.Limits(max_connections=100, max_keepalive_connections=20),
+        )
+        per_loop[timeout] = client
+    yield client
+
+
+async def close_pooled_http_clients() -> None:
+    loop = asyncio.get_running_loop()
+    per_loop = _pooled_clients.pop(loop, None)
+    if not per_loop:
+        return
+    for client in per_loop.values():
+        if not client.is_closed:
+            try:
+                await client.aclose()
+            except RuntimeError:
+                pass
 
 
 def error_response(code: str, message: str, status_code: int, correlation_id: str) -> Response:
@@ -144,7 +190,7 @@ async def forward_request(target_url: str, request: Request) -> Response:
         headers["authorization"] = f"Bearer {cookie_token}"
         used_cookie = True
 
-    async with httpx.AsyncClient(timeout=30.0) as client:
+    async with _http_client(timeout=30.0) as client:
         try:
             resp = await client.request(
                 method=request.method,
@@ -228,54 +274,51 @@ async def get_system_status():
     database_info = {}
     database_healthy = False
 
-    async with httpx.AsyncClient(timeout=3.0) as client:
-        # 1. Identity Service Check
-        try:
-            r = await client.get(f"{IDENTITY_SERVICE_URL}/health")
-            services_status["identity_service"] = "HEALTHY" if r.status_code == 200 else "DEGRADED"
-        except Exception:
-            services_status["identity_service"] = "UNREACHABLE"
+    async with _http_client(timeout=3.0) as client:
+        async def check_health(url: str) -> str:
+            try:
+                r = await client.get(url)
+                return "HEALTHY" if r.status_code == 200 else "DEGRADED"
+            except Exception:
+                return "UNREACHABLE"
 
-        # 2. Fraud Service Check
-        try:
-            r = await client.get(f"{FRAUD_SERVICE_URL}/health")
-            services_status["fraud_service"] = "HEALTHY" if r.status_code == 200 else "DEGRADED"
-        except Exception:
-            services_status["fraud_service"] = "UNREACHABLE"
-
-        # 3. Recovery Service Check
-        try:
-            r = await client.get(f"{RECOVERY_SERVICE_URL}/health")
-            services_status["recovery_service"] = "HEALTHY" if r.status_code == 200 else "DEGRADED"
-        except Exception:
-            services_status["recovery_service"] = "UNREACHABLE"
-
-        # 4. Blockchain Telemetry Check
-        try:
-            r = await client.get(f"{IDENTITY_SERVICE_URL}/api/v1/blockchain/status")
-            if r.status_code == 200:
-                blockchain_info = r.json()
-                services_status["blockchain_node"] = "HEALTHY" if blockchain_info.get("connected") else "DEGRADED"
-            else:
+        async def check_blockchain() -> tuple[str, dict[str, Any]]:
+            try:
+                r = await client.get(f"{IDENTITY_SERVICE_URL}/api/v1/blockchain/status")
+                if r.status_code == 200:
+                    info = r.json()
+                    return ("HEALTHY" if info.get("connected") else "DEGRADED"), info
                 r2 = await client.get(f"{IDENTITY_SERVICE_URL}/api/blockchain/status")
                 if r2.status_code == 200:
-                    blockchain_info = r2.json()
-                    services_status["blockchain_node"] = "HEALTHY" if blockchain_info.get("connected") else "DEGRADED"
-                else:
-                    services_status["blockchain_node"] = "DEGRADED"
-        except Exception:
-            services_status["blockchain_node"] = "UNREACHABLE"
+                    info = r2.json()
+                    return ("HEALTHY" if info.get("connected") else "DEGRADED"), info
+                return "DEGRADED", {"connected": False}
+            except Exception:
+                return "UNREACHABLE", {"connected": False}
 
-        # 5. Database Persistence Stats Check
-        try:
-            r = await client.get(f"{IDENTITY_SERVICE_URL}/api/v1/database/stats")
-            if r.status_code == 200:
-                database_info = r.json()
-                database_healthy = database_info.get("status") == "SUCCESS"
-            else:
-                database_info = {"status": "UNAVAILABLE"}
-        except Exception:
-            database_info = {"status": "UNREACHABLE"}
+        async def check_database() -> tuple[dict[str, Any], bool]:
+            try:
+                r = await client.get(f"{IDENTITY_SERVICE_URL}/api/v1/database/stats")
+                if r.status_code == 200:
+                    info = r.json()
+                    return info, info.get("status") == "SUCCESS"
+                return {"status": "UNAVAILABLE"}, False
+            except Exception:
+                return {"status": "UNREACHABLE"}, False
+
+        id_status, fraud_status, rec_status, (bc_status, blockchain_info), (database_info, database_healthy) = (
+            await asyncio.gather(
+                check_health(f"{IDENTITY_SERVICE_URL}/health"),
+                check_health(f"{FRAUD_SERVICE_URL}/health"),
+                check_health(f"{RECOVERY_SERVICE_URL}/health"),
+                check_blockchain(),
+                check_database(),
+            )
+        )
+        services_status["identity_service"] = id_status
+        services_status["fraud_service"] = fraud_status
+        services_status["recovery_service"] = rec_status
+        services_status["blockchain_node"] = bc_status
 
     all_healthy = (
         all(v == "HEALTHY" for v in services_status.values())

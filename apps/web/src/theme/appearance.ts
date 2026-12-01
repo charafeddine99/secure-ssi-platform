@@ -44,9 +44,15 @@ export const BACKDROP_OPTIONS: Array<{ value: Backdrop; label: string }> = [
 
 // v3: the ambient video background applies once to everyone as the default backdrop.
 const STORAGE_KEY = "ssi_appearance_v3";
+const VIDEO_PAUSED_STORAGE_KEY = "ssi_bg_video_paused_v1";
 
 function isOneOf<T extends string>(value: unknown, options: readonly T[]): value is T {
   return typeof value === "string" && (options as readonly string[]).includes(value);
+}
+
+/** Light mode always uses a flat plain surface while keeping the saved dark-mode choice intact. */
+export function effectiveBackdrop(value: Pick<Appearance, "mode" | "backdrop">): Backdrop {
+  return value.mode === "light" ? "plain" : value.backdrop;
 }
 
 export function readAppearance(): Appearance {
@@ -74,13 +80,29 @@ export function storeAppearance(value: Appearance): void {
   }
 }
 
+export function readVideoPaused(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(VIDEO_PAUSED_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function storeVideoPaused(paused: boolean): void {
+  try {
+    globalThis.localStorage?.setItem(VIDEO_PAUSED_STORAGE_KEY, paused ? "true" : "false");
+  } catch {
+    // Storage can be unavailable (private mode); the choice then lasts for this page only.
+  }
+}
+
 export function applyAppearance(value: Appearance): void {
   const root = document.documentElement;
   root.setAttribute("data-bs-theme", value.mode);
   root.setAttribute("data-bs-theme-primary", value.primary);
   root.setAttribute("data-bs-theme-base", value.base);
   root.setAttribute("data-ssi-radius", value.radius);
-  root.setAttribute("data-ssi-backdrop", value.backdrop);
+  root.setAttribute("data-ssi-backdrop", effectiveBackdrop(value));
 }
 
 export type ArtArea = "public" | "wallet" | "issuer" | "verifier" | "guardian" | "admin";
@@ -104,10 +126,15 @@ export function useArtArea(area: ArtArea): void {
 
 export interface AppearanceContextValue {
   appearance: Appearance;
+  activeBackdrop: Backdrop;
   update: (patch: Partial<Appearance>) => void;
   reset: () => void;
   panelOpen: boolean;
   setPanelOpen: (open: boolean) => void;
+  videoPaused: boolean;
+  setVideoPaused: (paused: boolean) => void;
+  toggleVideoPaused: () => void;
+  prefersReducedMotion: boolean;
 }
 
 export const AppearanceContext = React.createContext<AppearanceContextValue | null>(null);

@@ -1,6 +1,7 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import { IconArrowUpRight } from "@tabler/icons-react";
+import { preloadRoute } from "../../routes/routePreload.ts";
 
 export interface QuickAction {
   to: string;
@@ -18,7 +19,12 @@ export const QuickActions: React.FC<{ title?: string; actions: QuickAction[] }> 
     <div className="row row-cards row-deck">
       {actions.map((action) => (
         <div key={action.to + action.title} className={actions.length >= 4 ? "col-6 col-lg-3" : "col-12 col-md-4"}>
-          <Link to={action.to} className={`card ssi-action ssi-action-${action.tone ?? "indigo"} text-reset text-decoration-none`}>
+          <Link
+            to={action.to}
+            className={`card ssi-action ssi-action-${action.tone ?? "indigo"} text-reset text-decoration-none`}
+            onMouseEnter={() => preloadRoute(action.to)}
+            onFocus={() => preloadRoute(action.to)}
+          >
             <div className="card-body">
               <div className="d-flex align-items-start justify-content-between mb-3">
                 <span className="ssi-action-icon" aria-hidden="true">{action.icon}</span>

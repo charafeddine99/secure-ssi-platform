@@ -12,6 +12,14 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react()],
     server: {
+      warmup: {
+        clientFiles: [
+          "./src/main.tsx",
+          "./src/routes/AppRoutes.tsx",
+          "./src/layouts/PublicLayout.tsx",
+          "./src/layouts/AppShell.tsx",
+        ],
+      },
       proxy: {
         "/api": { target: apiTarget, changeOrigin: false, secure: false },
       },

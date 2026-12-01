@@ -1,7 +1,9 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.api.routes.health import router as health_router
-from app.api.routes.proxy import router as proxy_router
+from app.api.routes.proxy import close_pooled_http_clients, router as proxy_router
 from app.core.config import APP_VERSION, SERVICE_NAME, CORS_ORIGINS, HSTS_ENABLED
 from app.core.middleware import (
     CorrelationIdMiddleware,
@@ -10,10 +12,20 @@ from app.core.middleware import (
     RateLimiterMiddleware
 )
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    try:
+        yield
+    finally:
+        await close_pooled_http_clients()
+
+
 app = FastAPI(
     title=SERVICE_NAME,
     version=APP_VERSION,
-    description="Secure SSI Platform - Enterprise API Gateway, Reverse-Proxy & Security Layer"
+    description="Secure SSI Platform - Enterprise API Gateway, Reverse-Proxy & Security Layer",
+    lifespan=lifespan,
 )
 
 # 1. Defensive Security Headers

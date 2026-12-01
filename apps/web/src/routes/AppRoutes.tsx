@@ -4,43 +4,43 @@ import { PublicLayout } from "../layouts/PublicLayout.tsx";
 import { AppShell } from "../layouts/AppShell.tsx";
 import { RoleGuard } from "./RoleGuard.tsx";
 import { LoadingState } from "../components/ui/States.tsx";
+import { LandingPage } from "../pages/public/LandingPage.tsx";
+import { EcosystemPage } from "../pages/public/EcosystemPage.tsx";
+import { ArchitectureDocsPage } from "../pages/public/ArchitectureDocsPage.tsx";
+import { LoginPage } from "../pages/public/LoginPage.tsx";
+import { NotFoundPage } from "../pages/public/NotFoundPage.tsx";
+import { routeLoaders } from "./routePreload.ts";
 
 const lazy = <T, K extends keyof T>(loader: () => Promise<T>, name: K) =>
   React.lazy(() => loader().then((module) => ({ default: module[name] as unknown as React.ComponentType })));
 
-const LandingPage = lazy(() => import("../pages/public/LandingPage.tsx"), "LandingPage");
-const EcosystemPage = lazy(() => import("../pages/public/EcosystemPage.tsx"), "EcosystemPage");
-const ArchitectureDocsPage = lazy(() => import("../pages/public/ArchitectureDocsPage.tsx"), "ArchitectureDocsPage");
-const LoginPage = lazy(() => import("../pages/public/LoginPage.tsx"), "LoginPage");
-const NotFoundPage = lazy(() => import("../pages/public/NotFoundPage.tsx"), "NotFoundPage");
+const WalletDashboard = lazy(routeLoaders["/wallet"], "WalletDashboard");
+const CredentialDetailPage = lazy(routeLoaders["/wallet/credentials"], "CredentialDetailPage");
+const ScanQrPage = lazy(routeLoaders["/wallet/scan"], "ScanQrPage");
+const PresentationConsentPage = lazy(routeLoaders["/wallet/consent"], "PresentationConsentPage");
+const ActivityHistoryPage = lazy(routeLoaders["/wallet/activity"], "ActivityHistoryPage");
+const SecuritySettingsPage = lazy(routeLoaders["/wallet/security"], "SecuritySettingsPage");
 
-const WalletDashboard = lazy(() => import("../pages/holder/WalletDashboard.tsx"), "WalletDashboard");
-const CredentialDetailPage = lazy(() => import("../pages/holder/CredentialDetailPage.tsx"), "CredentialDetailPage");
-const ScanQrPage = lazy(() => import("../pages/holder/ScanQrPage.tsx"), "ScanQrPage");
-const PresentationConsentPage = lazy(() => import("../pages/holder/PresentationConsentPage.tsx"), "PresentationConsentPage");
-const ActivityHistoryPage = lazy(() => import("../pages/holder/ActivityHistoryPage.tsx"), "ActivityHistoryPage");
-const SecuritySettingsPage = lazy(() => import("../pages/holder/SecuritySettingsPage.tsx"), "SecuritySettingsPage");
+const IssuerDashboard = lazy(routeLoaders["/issuer"], "IssuerDashboard");
+const CredentialTemplatesPage = lazy(routeLoaders["/issuer/templates"], "CredentialTemplatesPage");
+const IssueCredentialPage = lazy(routeLoaders["/issuer/issue"], "IssueCredentialPage");
+const RevocationRegistryPage = lazy(routeLoaders["/issuer/revocations"], "RevocationRegistryPage");
 
-const IssuerDashboard = lazy(() => import("../pages/issuer/IssuerDashboard.tsx"), "IssuerDashboard");
-const CredentialTemplatesPage = lazy(() => import("../pages/issuer/CredentialTemplatesPage.tsx"), "CredentialTemplatesPage");
-const IssueCredentialPage = lazy(() => import("../pages/issuer/IssueCredentialPage.tsx"), "IssueCredentialPage");
-const RevocationRegistryPage = lazy(() => import("../pages/issuer/RevocationRegistryPage.tsx"), "RevocationRegistryPage");
+const VerifierDashboard = lazy(routeLoaders["/verifier"], "VerifierDashboard");
+const CreateRequestPage = lazy(routeLoaders["/verifier/request"], "CreateRequestPage");
+const VerifyPresentationPage = lazy(routeLoaders["/verifier/verify"], "VerifyPresentationPage");
+const VerificationHistoryPage = lazy(routeLoaders["/verifier/history"], "VerificationHistoryPage");
 
-const VerifierDashboard = lazy(() => import("../pages/verifier/VerifierDashboard.tsx"), "VerifierDashboard");
-const CreateRequestPage = lazy(() => import("../pages/verifier/CreateRequestPage.tsx"), "CreateRequestPage");
-const VerifyPresentationPage = lazy(() => import("../pages/verifier/VerifyPresentationPage.tsx"), "VerifyPresentationPage");
-const VerificationHistoryPage = lazy(() => import("../pages/verifier/VerificationHistoryPage.tsx"), "VerificationHistoryPage");
+const GuardianDashboard = lazy(routeLoaders["/guardian"], "GuardianDashboard");
+const RecoveryRequestsPage = lazy(routeLoaders["/guardian/requests"], "RecoveryRequestsPage");
+const ApproveRecoveryPage = lazy(routeLoaders["/guardian/approve"], "ApproveRecoveryPage");
 
-const GuardianDashboard = lazy(() => import("../pages/guardian/GuardianDashboard.tsx"), "GuardianDashboard");
-const RecoveryRequestsPage = lazy(() => import("../pages/guardian/RecoveryRequestsPage.tsx"), "RecoveryRequestsPage");
-const ApproveRecoveryPage = lazy(() => import("../pages/guardian/ApproveRecoveryPage.tsx"), "ApproveRecoveryPage");
-
-const AdminDashboard = lazy(() => import("../pages/admin/AdminDashboard.tsx"), "AdminDashboard");
-const AdminUsersPage = lazy(() => import("../pages/admin/AdminUsersPage.tsx"), "AdminUsersPage");
-const TrustRegistryPage = lazy(() => import("../pages/admin/TrustRegistryPage.tsx"), "TrustRegistryPage");
-const SmartContractsPage = lazy(() => import("../pages/admin/SmartContractsPage.tsx"), "SmartContractsPage");
-const AuditExplorerPage = lazy(() => import("../pages/admin/AuditExplorerPage.tsx"), "AuditExplorerPage");
-const AiFraudMonitorPage = lazy(() => import("../pages/admin/AiFraudMonitorPage.tsx"), "AiFraudMonitorPage");
+const AdminDashboard = lazy(routeLoaders["/admin"], "AdminDashboard");
+const AdminUsersPage = lazy(routeLoaders["/admin/users"], "AdminUsersPage");
+const TrustRegistryPage = lazy(routeLoaders["/admin/trust-registry"], "TrustRegistryPage");
+const SmartContractsPage = lazy(routeLoaders["/admin/contracts"], "SmartContractsPage");
+const AuditExplorerPage = lazy(routeLoaders["/admin/audit"], "AuditExplorerPage");
+const AiFraudMonitorPage = lazy(routeLoaders["/admin/fraud-monitor"], "AiFraudMonitorPage");
 
 /** Legacy canonical URL /credentials/:id now resolves to the wallet route. */
 const CredentialAlias: React.FC = () => {
