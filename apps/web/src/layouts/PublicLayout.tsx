@@ -1,6 +1,5 @@
 import React from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { IconPalette } from "@tabler/icons-react";
 import { BrandMark } from "../components/ssi/BrandMark.tsx";
 import { LoadingState } from "../components/ui/States.tsx";
 import { useAuth } from "../context/AuthContext.ts";
@@ -12,7 +11,7 @@ import { VideoToggle } from "../theme/VideoToggle.tsx";
 /** Tabler horizontal layout: top navbar, page-wrapper, transparent footer. */
 export const PublicLayout: React.FC = () => {
   const { user } = useAuth();
-  const { setPanelOpen, appearance } = useAppearance();
+  const { appearance } = useAppearance();
   const location = useLocation();
   useArtArea("public");
   const [open, setOpen] = React.useState(false);
@@ -39,9 +38,6 @@ export const PublicLayout: React.FC = () => {
           <div className="navbar-nav flex-row align-items-center gap-2 order-md-last">
             <VideoToggle className="btn-ghost-secondary" />
             <ModeToggle className="btn-ghost-secondary" />
-            <button type="button" className="btn btn-ghost-secondary btn-icon" aria-label="Appearance" onClick={() => setPanelOpen(true)}>
-              <IconPalette size={20} aria-hidden="true" />
-            </button>
             {user
               ? <NavLink to={roleHomePath(user.role)} className="btn btn-primary">Open workspace</NavLink>
               : <NavLink to="/login" className="btn btn-primary">Sign in</NavLink>}

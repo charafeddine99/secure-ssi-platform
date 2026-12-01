@@ -362,64 +362,6 @@ html[data-bs-theme="dark"] .ssi-auth-panel {
   -webkit-backdrop-filter: blur(20px);
 }
 
-/* ---------- Appearance panel ---------- */
-.ssi-appearance {
-  visibility: visible;
-  width: 22rem;
-}
-
-.ssi-backdrop-preview {
-  display: block;
-  height: 3.25rem;
-  border-radius: calc(var(--tblr-border-radius) * 0.75);
-  background-color: var(--ssi-navy-950);
-  border: 1px solid rgba(148, 163, 184, 0.2);
-}
-
-.ssi-backdrop-preview-video {
-  position: relative;
-  overflow: hidden;
-  background:
-    radial-gradient(65% 75% at 75% 25%, var(--ssi-accent-glow), transparent 70%),
-    linear-gradient(135deg, #050814 0%, #111d38 55%, #0c192c 100%);
-}
-
-.ssi-backdrop-preview-video::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-35%, -50%);
-  width: 0;
-  height: 0;
-  border-style: solid;
-  border-width: 0.45rem 0 0.45rem 0.8rem;
-  border-color: transparent transparent transparent rgba(255, 255, 255, 0.9);
-  filter: drop-shadow(0 0 8px var(--ssi-accent-glow));
-}
-
-.ssi-backdrop-preview-aurora {
-  background:
-    radial-gradient(60% 70% at 20% 20%, var(--ssi-accent-glow), transparent 70%),
-    radial-gradient(50% 60% at 85% 30%, rgba(45, 212, 191, 0.35), transparent 70%),
-    var(--ssi-navy-950);
-}
-
-.ssi-backdrop-preview-network {
-  background: var(--ssi-art) right -1rem center / auto 160% no-repeat, var(--ssi-navy-950);
-}
-
-.ssi-backdrop-preview-grid {
-  background-image:
-    linear-gradient(color-mix(in oklab, var(--tblr-primary) 40%, transparent) 1px, transparent 1px),
-    linear-gradient(90deg, color-mix(in oklab, var(--tblr-primary) 40%, transparent) 1px, transparent 1px);
-  background-size: 12px 12px;
-}
-
-.ssi-backdrop-preview-plain {
-  background: var(--tblr-body-bg);
-}
-
 /* ---------- Motion ---------- */
 .ssi-page-enter {
   animation: ssi-enter 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
@@ -2012,16 +1954,6 @@ html:not([data-bs-theme="dark"]) .alert .alert-description {
   color: #334155;
 }
 
-/* Disabled Appearance background picker in light mode. */
-.ssi-fieldset-disabled .form-selectgroup-item {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.ssi-fieldset-disabled .form-selectgroup-label {
-  cursor: not-allowed;
-}
-
 /* ---------- Ambient video background (dark mode only, v1.mp4) ---------- */
 .ssi-video-backdrop {
   position: fixed;
@@ -2046,12 +1978,6 @@ html:not([data-bs-theme="dark"]) .alert .alert-description {
   inset: 0;
   pointer-events: none;
   background: rgba(7, 11, 22, 0.82);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ssi-video-backdrop-media {
-    display: none;
-  }
 }
 
 html[data-bs-theme="dark"][data-ssi-backdrop="video"] #root > .page,

@@ -44,7 +44,6 @@ export const BACKDROP_OPTIONS: Array<{ value: Backdrop; label: string }> = [
 
 // v3: the ambient video background applies once to everyone as the default backdrop.
 const STORAGE_KEY = "ssi_appearance_v3";
-const VIDEO_PAUSED_STORAGE_KEY = "ssi_bg_video_paused_v1";
 
 function isOneOf<T extends string>(value: unknown, options: readonly T[]): value is T {
   return typeof value === "string" && (options as readonly string[]).includes(value);
@@ -75,22 +74,6 @@ export function readAppearance(): Appearance {
 export function storeAppearance(value: Appearance): void {
   try {
     globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(value));
-  } catch {
-    // Storage can be unavailable (private mode); the choice then lasts for this page only.
-  }
-}
-
-export function readVideoPaused(): boolean {
-  try {
-    return globalThis.localStorage?.getItem(VIDEO_PAUSED_STORAGE_KEY) === "true";
-  } catch {
-    return false;
-  }
-}
-
-export function storeVideoPaused(paused: boolean): void {
-  try {
-    globalThis.localStorage?.setItem(VIDEO_PAUSED_STORAGE_KEY, paused ? "true" : "false");
   } catch {
     // Storage can be unavailable (private mode); the choice then lasts for this page only.
   }
@@ -129,12 +112,9 @@ export interface AppearanceContextValue {
   activeBackdrop: Backdrop;
   update: (patch: Partial<Appearance>) => void;
   reset: () => void;
-  panelOpen: boolean;
-  setPanelOpen: (open: boolean) => void;
   videoPaused: boolean;
   setVideoPaused: (paused: boolean) => void;
   toggleVideoPaused: () => void;
-  prefersReducedMotion: boolean;
 }
 
 export const AppearanceContext = React.createContext<AppearanceContextValue | null>(null);

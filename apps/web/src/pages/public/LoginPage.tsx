@@ -1,13 +1,13 @@
 import React from "react";
 import { Link, Navigate, useLocation } from "react-router-dom";
-import { IconCircleCheck, IconLogin2, IconPalette } from "@tabler/icons-react";
+import { IconCircleCheck, IconLogin2 } from "@tabler/icons-react";
 import { Alert } from "../../components/ui/Alert.tsx";
 import { Button } from "../../components/ui/Button.tsx";
 import { TextField } from "../../components/ui/Field.tsx";
 import { BrandMark } from "../../components/ssi/BrandMark.tsx";
 import { useAuth } from "../../context/AuthContext.ts";
 import { roleHomePath } from "../../routes/navigation.ts";
-import { useAppearance, useArtArea } from "../../theme/appearance.ts";
+import { useArtArea } from "../../theme/appearance.ts";
 import { ModeToggle } from "../../theme/ModeToggle.tsx";
 import { VideoToggle } from "../../theme/VideoToggle.tsx";
 
@@ -16,7 +16,6 @@ const POINTS = ["W3C Verifiable Credentials 2.0", "OpenID4VCI and OpenID4VP", "E
 /** Tabler sign-in-cover layout: form column + brand artwork column. */
 export const LoginPage: React.FC = () => {
   const { user, login, sessionExpired, status } = useAuth();
-  const { setPanelOpen } = useAppearance();
   useArtArea("public");
   const location = useLocation();
   const from = (location.state as { from?: string } | null)?.from;
@@ -60,9 +59,6 @@ export const LoginPage: React.FC = () => {
               <div className="d-flex gap-1">
                 <VideoToggle className="btn-ghost-secondary" />
                 <ModeToggle className="btn-ghost-secondary" />
-                <button type="button" className="btn btn-ghost-secondary btn-icon" aria-label="Appearance" onClick={() => setPanelOpen(true)}>
-                  <IconPalette size={20} aria-hidden="true" />
-                </button>
               </div>
             </div>
             <h1 className="h1 mb-1">Sign in</h1>

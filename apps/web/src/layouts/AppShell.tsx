@@ -2,7 +2,7 @@ import React from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   IconBuildingBank, IconChecklist, IconClock, IconCpu, IconDatabase, IconFileText, IconHistory, IconHome, IconInbox,
-  IconLogout, IconPalette, IconPlus, IconRotate, IconSearch, IconShieldLock, IconUsers, IconWallet,
+  IconLogout, IconPlus, IconRotate, IconSearch, IconShieldLock, IconUsers, IconWallet,
 } from "@tabler/icons-react";
 import { BrandMark } from "../components/ssi/BrandMark.tsx";
 import { LoadingState } from "../components/ui/States.tsx";
@@ -118,7 +118,7 @@ const UserMenu: React.FC<{ compact?: boolean; placement?: "down" | "up" }> = ({ 
 /** Tabler vertical layout (navbar-vertical + page-wrapper) for every authenticated role. */
 export const AppShell: React.FC = () => {
   const { user } = useAuth();
-  const { setPanelOpen, appearance } = useAppearance();
+  const { appearance } = useAppearance();
   const location = useLocation();
   const [open, setOpen] = React.useState(false);
   const [paletteOpen, setPaletteOpen] = React.useState(false);
@@ -151,7 +151,6 @@ export const AppShell: React.FC = () => {
   const items = NAVIGATION[user.role].filter((item) => !item.permission || user.permissions.includes(item.permission));
   const commands: Command[] = [
     ...items.map((item) => ({ id: `nav-${item.to}`, label: item.label, group: "Go to", icon: ICONS[item.icon], to: item.to })),
-    { id: "appearance", label: "Change appearance", group: "Actions", icon: <IconPalette size={18} aria-hidden="true" />, run: () => setPanelOpen(true), keywords: "theme dark light colour background" },
     {
       id: "sign-out",
       label: "Sign out",
@@ -186,9 +185,6 @@ export const AppShell: React.FC = () => {
             <button type="button" className="btn btn-ghost-secondary btn-icon" aria-label="Search pages and actions" onClick={() => setPaletteOpen(true)}>
               <IconSearch size={20} aria-hidden="true" />
             </button>
-            <button type="button" className="btn btn-ghost-secondary btn-icon" aria-label="Appearance" onClick={() => setPanelOpen(true)}>
-              <IconPalette size={20} aria-hidden="true" />
-            </button>
             <UserMenu compact />
           </div>
           <div className={["collapse navbar-collapse flex-column align-items-stretch", open ? "show" : ""].filter(Boolean).join(" ")} id="sidebar-menu">
@@ -212,10 +208,6 @@ export const AppShell: React.FC = () => {
               </ul>
             </nav>
             <div className="ssi-sidebar-user navbar-nav mt-auto pt-2 pb-lg-3 d-none d-lg-flex">
-              <button type="button" className="nav-link bg-transparent border-0 w-100 px-3 py-2" onClick={() => setPanelOpen(true)}>
-                <span className="nav-link-icon"><IconPalette size={20} stroke={1.75} aria-hidden="true" /></span>
-                <span className="nav-link-title">Appearance</span>
-              </button>
               <UserMenu placement="up" />
             </div>
           </div>
@@ -233,9 +225,6 @@ export const AppShell: React.FC = () => {
               <span className="ssi-role-pill"><span className="ssi-pulse" aria-hidden="true" />{roleLabel(user.role)} workspace</span>
               <VideoToggle className="btn-ghost-secondary" />
               <ModeToggle className="btn-ghost-secondary" />
-              <button type="button" className="btn btn-ghost-secondary btn-icon" aria-label="Appearance" onClick={() => setPanelOpen(true)}>
-                <IconPalette size={20} aria-hidden="true" />
-              </button>
             </div>
           </div>
         </header>
