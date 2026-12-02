@@ -1,8 +1,11 @@
+import threading
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
 from pymongo.errors import DuplicateKeyError
+
+_FAKE_LOCK = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -158,6 +161,28 @@ class FakeCollection:
             self.documents.append(new_doc)
             return FakeWriteResult(matched_count=1)
         return FakeWriteResult(matched_count=0)
+
+    def find_one_and_update(
+        self,
+        filters: dict[str, Any],
+        update: dict[str, Any],
+        *,
+        return_document: Any = False,
+    ) -> dict[str, Any] | None:
+        """Atomic like MongoDB's: match, $set/$inc (a missing field counts as 0), return a copy.
+
+        ``return_document`` truthy (pymongo ``ReturnDocument.AFTER``) returns the updated document.
+        """
+        with _FAKE_LOCK:
+            for document in self.documents:
+                if _matches(document, filters):
+                    before = deepcopy(document)
+                    for field, value in update.get("$set", {}).items():
+                        _set_path(document, field, deepcopy(value))
+                    for field, increment in update.get("$inc", {}).items():
+                        _set_path(document, field, (_get_path(document, field) or 0) + increment)
+                    return deepcopy(document) if return_document else before
+            return None
 
     def create_indexes(self, indexes: list[Any]) -> list[str]:
         self.indexes.extend(indexes)

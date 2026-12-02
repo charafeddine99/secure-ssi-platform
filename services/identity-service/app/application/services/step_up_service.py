@@ -13,6 +13,7 @@ import pyotp
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from jwt.exceptions import InvalidTokenError
+from pymongo import ReturnDocument
 from pymongo.collection import Collection
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
@@ -293,11 +294,10 @@ class StepUpService:
 
     def _check_code(self, factor: dict[str, Any], code: str) -> None:
         now = self._now()
-        locked_until = factor.get("lockedUntil")
-        if locked_until is not None and _aware(locked_until) > now:
-            raise StepUpLockedError(
-                "Too many wrong codes. Wait before trying again."
-            )
+        # SEC-04: take one attempt from the budget atomically *before* the code is checked.
+        # Parallel wrong codes each count, and once the budget is spent no further code is
+        # even evaluated until the lockout ends.
+        factor = self._reserve_attempt(factor["userId"], now)
         secret = self._open(factor["userId"], factor["secret"])
         counter = self._matching_counter(secret, code)
         if counter is None or counter <= int(factor.get("lastCounter", 0)):
@@ -325,26 +325,57 @@ class StepUpService:
                 return current + offset
         return None
 
+    def _reserve_attempt(self, user_id: str, now: datetime) -> dict[str, Any]:
+        """Count one attempt atomically; refuse while locked or once the budget is spent."""
+        try:
+            reserved = self._factors.find_one_and_update(
+                {
+                    "userId": user_id,
+                    "$or": [{"lockedUntil": None}, {"lockedUntil": {"$lte": now}}],
+                },
+                {
+                    "$inc": {"failedAttempts": 1, "version": 1},
+                    "$set": {"lockedUntil": None, "updatedAt": now},
+                },
+                return_document=ReturnDocument.AFTER,
+            )
+        except PyMongoError as error:
+            raise PersistenceUnavailableError(
+                "Authenticator data is unavailable."
+            ) from error
+        if reserved is None:
+            raise StepUpLockedError(
+                "Too many wrong codes. Wait before trying again."
+            )
+        if int(reserved.get("failedAttempts", 0)) > self._settings.max_failed_attempts:
+            self._lock_out(user_id, now)
+            raise StepUpLockedError(
+                "Too many wrong codes. Wait before trying again."
+            )
+        return reserved
+
     def _record_failure(self, factor: dict[str, Any]) -> None:
-        attempts = int(factor.get("failedAttempts", 0)) + 1
-        locked = attempts >= self._settings.max_failed_attempts
-        now = self._now()
-        self._write(
-            factor["userId"],
-            {
-                **factor,
-                "failedAttempts": 0 if locked else attempts,
-                "lockedUntil": (
-                    now + timedelta(seconds=self._settings.lockout_seconds)
-                    if locked
-                    else None
-                ),
-                "version": factor.get("version", 0) + 1,
-                "updatedAt": now,
-            },
-            factor,
-            tolerate_conflict=True,
-        )
+        """The attempt was already counted by _reserve_attempt; lock once the budget is used."""
+        if int(factor.get("failedAttempts", 0)) >= self._settings.max_failed_attempts:
+            self._lock_out(factor["userId"], self._now())
+
+    def _lock_out(self, user_id: str, now: datetime) -> None:
+        try:
+            self._factors.update_one(
+                {"userId": user_id},
+                {
+                    "$set": {
+                        "lockedUntil": now + timedelta(seconds=self._settings.lockout_seconds),
+                        "failedAttempts": 0,
+                        "updatedAt": now,
+                    },
+                    "$inc": {"version": 1},
+                },
+            )
+        except PyMongoError as error:
+            raise PersistenceUnavailableError(
+                "Authenticator data is unavailable."
+            ) from error
 
     def _factor(self, user_id: str) -> dict[str, Any] | None:
         try:

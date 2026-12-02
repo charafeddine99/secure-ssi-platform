@@ -11,6 +11,7 @@ capture only.
 """
 from __future__ import annotations
 
+import threading
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -86,6 +87,7 @@ class MemoryCollection:
         self.unique_fields = unique_fields
         self.unique_compounds = unique_compounds
         self.indexes: list[Any] = []
+        self._lock = threading.Lock()
 
     def insert_one(self, document: dict[str, Any]) -> object:
         for existing in self.documents:
@@ -153,6 +155,28 @@ class MemoryCollection:
             self.documents.append(new_doc)
             return _WriteResult(matched_count=1)
         return _WriteResult(matched_count=0)
+
+    def find_one_and_update(
+        self,
+        filters: dict[str, Any],
+        update: dict[str, Any],
+        *,
+        return_document: Any = False,
+    ) -> dict[str, Any] | None:
+        """Atomic like MongoDB's: match, $set/$inc (a missing field counts as 0), return a copy.
+
+        ``return_document`` truthy (pymongo ``ReturnDocument.AFTER``) returns the updated document.
+        """
+        with self._lock:
+            for document in self.documents:
+                if _matches(document, filters):
+                    before = deepcopy(document)
+                    for field, value in update.get("$set", {}).items():
+                        _set_path(document, field, deepcopy(value))
+                    for field, increment in update.get("$inc", {}).items():
+                        _set_path(document, field, (_get_path(document, field) or 0) + increment)
+                    return deepcopy(document) if return_document else before
+            return None
 
     def delete_one(self, filters: dict[str, Any]) -> _WriteResult:
         for idx, document in enumerate(self.documents):

@@ -94,6 +94,9 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
             "/api/v1/identity/auth/login",
             "/api/v1/identity/auth/token",
             "/api/v1/identity/auth/password-reset",
+            # SEC-04: second-factor code checks get the strict per-address limit too.
+            "/api/v1/identity/auth/step-up",
+            "/api/v1/identity/auth/mfa/totp",
             "/api/v1/identity/auth/register",
             "/api/v1/oid4vci/token",
             "/api/v1/oid4vci/credential",
