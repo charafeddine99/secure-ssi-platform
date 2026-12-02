@@ -758,12 +758,15 @@ class Oid4vciService:
         credential_configuration_id: str | None,
         proof: Mapping[str, Any] | None,
         wallet_id: str = "wallet_holder_default",
-        owner_user_id: str | None = None,
     ) -> tuple[PersistedCredential, str, int]:
         """
         OID4VCI 1.0 Section 7.2 Protected Credential Endpoint.
         Requires Bearer access token and cryptographic holder proof-of-possession.
         Returns (persisted_credential, fresh_c_nonce, c_nonce_expires_in).
+
+        The caller is only the holder of an OID4VCI access token, not an authenticated
+        platform user, so it cannot say who owns the credential (SEC-01): the owner comes
+        only from the wallet bound to the verified holder DID, and stays empty otherwise.
         """
         if not access_token:
             raise InvalidTokenError("Authorization bearer token is missing or empty.")
@@ -809,7 +812,7 @@ class Oid4vciService:
             holder_did=holder_did,
             cred_type=chosen_config,
             wallet_id=wallet_id,
-            owner_user_id=owner_user_id,
+            owner_user_id=None,
         )
 
         # Generate next fresh nonce for subsequent interactions

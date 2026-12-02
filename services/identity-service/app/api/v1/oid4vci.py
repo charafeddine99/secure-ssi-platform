@@ -465,7 +465,16 @@ async def request_credential(
         cred_config_id = body.get("credential_configuration_id") or body.get("credentialConfigurationId") or body.get("format")
         proof = body.get("proof")
         wallet_id = body.get("wallet_id") or body.get("walletId") or "wallet_holder_default"
-        owner_user_id = body.get("owner_user_id") or body.get("ownerUserId")
+        # SEC-01: an access-token holder must not choose the credential's owner; the owner
+        # follows the wallet bound to the verified holder DID. Refuse the attempt openly.
+        if "owner_user_id" in body or "ownerUserId" in body:
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={
+                    "error": "invalid_request",
+                    "error_description": "The credential owner cannot be set in the request; it follows the holder's wallet.",
+                },
+            )
 
         try:
             persisted, fresh_nonce, nonce_expires_in = service.issue_credential_with_token(
@@ -473,7 +482,6 @@ async def request_credential(
                 credential_configuration_id=cred_config_id,
                 proof=proof,
                 wallet_id=wallet_id,
-                owner_user_id=owner_user_id,
             )
             return JSONResponse(
                 status_code=status.HTTP_200_OK,
