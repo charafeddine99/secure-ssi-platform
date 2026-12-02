@@ -101,6 +101,11 @@ class Oid4vciService:
         self._redeemed_codes = self._SHARED_REDEEMED_CODES
         self._issued_tokens = self._SHARED_ISSUED_TOKENS
 
+    @property
+    def credential_issuer(self) -> str:
+        """The configured Credential Issuer Identifier (metadata, offers and proof audience)."""
+        return self._base_issuer_url
+
     def get_issuer_metadata(self) -> dict[str, Any]:
         """
         OpenID4VCI 1.0 Final metadata endpoint response for /.well-known/openid-credential-issuer.
@@ -526,19 +531,19 @@ class Oid4vciService:
             if not isinstance(iss, str) or not iss.startswith("did:key:z"):
                 raise InvalidProofError(f"Proof iss must be a valid did:key string (got {iss!r}).")
 
+            # OID4VCI 1.0 F.1: aud MUST be the Credential Issuer Identifier, and only that.
+            # (No development, test or scheme-less aliases: a proof made for another issuer
+            # or test environment must not be accepted here.)
             aud = payload.get("aud")
-            valid_auds = {
-                self._base_issuer_url,
-                self._base_issuer_url.replace("http://", "").replace("https://", ""),
-                "http://testserver",
-                "http://localhost:8001",
-                "did:web:issuer.example",
-            }
-            aud_matched = False
+            issuer_identifier = self._base_issuer_url.rstrip("/")
+
+            def _is_issuer(value: Any) -> bool:
+                return isinstance(value, str) and value.rstrip("/") == issuer_identifier
+
             if isinstance(aud, list):
-                aud_matched = any(a in valid_auds or a.rstrip("/") in valid_auds for a in aud)
-            elif isinstance(aud, str):
-                aud_matched = (aud in valid_auds or aud.rstrip("/") in valid_auds)
+                aud_matched = any(_is_issuer(a) for a in aud)
+            else:
+                aud_matched = _is_issuer(aud)
             if not aud_matched:
                 raise InvalidProofError(f"Proof audience {aud!r} does not match issuer {self._base_issuer_url!r}.")
 

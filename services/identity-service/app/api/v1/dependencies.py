@@ -82,6 +82,7 @@ from app.config.holder_wallet_settings import (
     load_holder_wallet_settings,
 )
 from app.config.mongo_settings import MongoSettings, load_mongo_settings
+from app.config.oid4vci_issuer_settings import load_oid4vci_issuer_settings
 from app.config.environment_policy import is_production_like
 from app.config.signing_trust_settings import load_signing_trust_settings
 from app.config.step_up_settings import StepUpSettings, load_step_up_settings
@@ -1462,6 +1463,8 @@ def get_oid4vci_service(
         status_list_service=status_list_service,
         credential_issuance_service=credential_issuance_service,
         wallet_repository=wallet_repo,
+        # Fails closed in production-like environments when the identifier is missing or unsafe.
+        base_issuer_url=load_oid4vci_issuer_settings().credential_issuer,
     )
 
 

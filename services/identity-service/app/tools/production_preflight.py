@@ -35,6 +35,7 @@ from app.config.email_settings import load_email_settings
 from app.config.environment_policy import is_production_like
 from app.config.key_management_settings import load_key_management_settings
 from app.config.mongo_settings import load_mongo_settings
+from app.config.oid4vci_issuer_settings import load_oid4vci_issuer_settings
 from app.config.organization_authorization_settings import organization_authorization_enforced
 from app.config.password_reset_settings import load_password_reset_settings
 from app.config.public_origin_settings import load_public_origin_settings
@@ -273,6 +274,10 @@ class Preflight:
         fraud_cors = [item.strip() for item in self.values.get("FRAUD_CORS_ORIGINS", "").split(",") if item.strip()]
         self.ok(cat, "FRAUD_CORS_ORIGINS set and all HTTPS", bool(fraud_cors) and all(_https(i) for i in fraud_cors),
                 note="docker-compose falls back to localhost origins")
+        issuer = self.load(cat, "OID4VCI Credential Issuer Identifier settings load", load_oid4vci_issuer_settings)
+        self.ok(cat, "OID4VCI Credential Issuer Identifier uses HTTPS with the public domain",
+                issuer is not None and _https(issuer.credential_issuer),
+                note="wallets bind every key proof (aud / domain) to this identifier")
         status_url = self.values.get("IDENTITY_STATUS_LIST_PUBLIC_BASE_URL", "")
         self.ok(cat, "status-list public URL uses HTTPS", _https(status_url),
                 note="verifiers fetch revocation status from this URL")

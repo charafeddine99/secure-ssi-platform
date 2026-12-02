@@ -103,7 +103,7 @@ def create_credential_offer(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=str(error),
         ) from error
-    base_url = str(request.base_url).rstrip("/")
+    base_url = service.credential_issuer  # configured identifier, never the Host header
     deep_link = offer.to_deep_link_uri(base_url)
     return CredentialOfferResponse(
         offer_id=offer.offer_id,
@@ -129,7 +129,7 @@ def list_credential_offers(
     service: Oid4vciService = Depends(get_oid4vci_service),
 ) -> list[CredentialOfferResponse]:
     principal = resolver.principal
-    base_url = str(request.base_url).rstrip("/")
+    base_url = service.credential_issuer  # configured identifier, never the Host header
     is_issuer = resolver.enforced or any(
         (r.value if hasattr(r, "value") else str(r)).lower() in {"issuer", "admin"}
         for r in principal.roles
@@ -198,7 +198,7 @@ def get_credential_offer(
     except OfferNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
     
-    base_url = str(request.base_url).rstrip("/")
+    base_url = service.credential_issuer  # configured identifier, never the Host header
     deep_link = offer.to_deep_link_uri(base_url)
     return CredentialOfferResponse(
         offer_id=offer.offer_id,

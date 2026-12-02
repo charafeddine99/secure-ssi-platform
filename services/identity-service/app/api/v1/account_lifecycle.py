@@ -418,7 +418,7 @@ def approve_reissuance(
     offers: Oid4vciService = Depends(get_oid4vci_service),
 ) -> ReissuanceResponse:
     issuer_did = scope.issuer_did
-    base_url = str(request.base_url).rstrip("/")
+    base_url = offers.credential_issuer  # configured identifier, never the Host header
 
     def create_offer(credential_type: str, claims: dict[str, Any]) -> str:
         offer = offers.create_offer(
