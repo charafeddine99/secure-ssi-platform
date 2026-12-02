@@ -8,7 +8,16 @@ from typing import Any, Mapping
 from app.application.ports.holder_wallet import HolderWalletRepository
 from app.application.ports.oid4vci_repository import CredentialOfferRepository
 from app.application.ports.repositories import CredentialRepository
+from app.application.ports.canonicalizer import CredentialCanonicalizer
+from app.application.ports.credential_signer import CredentialSigner
 from app.application.services.credential_api_service import CredentialApiService
+from app.application.services.oid4vci_di_vp_proof import (
+    SUPPORTED_CRYPTOSUITE,
+    verify_ldp_vp_key_proof,
+)
+from app.infrastructure.crypto.ed25519_signer import Ed25519CredentialSigner
+from app.infrastructure.crypto.jcs_canonicalizer import JcsCanonicalizer
+from app.services.did_resolver import DidKeyResolver, DidResolver
 from app.application.services.status_list_service import StatusListService
 from app.domain.oid4vci import (
     CredentialOffer,
@@ -72,7 +81,14 @@ class Oid4vciService:
         credential_issuance_service: CredentialApiService,
         wallet_repository: HolderWalletRepository | None = None,
         base_issuer_url: str = "http://localhost:8001",
+        di_canonicalizer: CredentialCanonicalizer | None = None,
+        di_signer: CredentialSigner | None = None,
+        di_resolver: DidResolver | None = None,
     ) -> None:
+        # Data Integrity verification of ldp_vp key proofs (eddsa-jcs-2022, did:key).
+        self._di_canonicalizer = di_canonicalizer or JcsCanonicalizer()
+        self._di_signer = di_signer or Ed25519CredentialSigner()
+        self._di_resolver = di_resolver or DidKeyResolver()
         self._offers = offer_repository
         self._credentials = credential_repository
         self._audits = audit_repository
@@ -93,8 +109,10 @@ class Oid4vciService:
             "jwt": {
                 "proof_signing_alg_values_supported": ["EdDSA"]
             },
+            # For Data Integrity key proofs the values are cryptosuite identifiers; only this
+            # one is verified (see oid4vci_di_vp_proof).
             "ldp_vp": {
-                "proof_signing_alg_values_supported": ["Ed25519"]
+                "proof_signing_alg_values_supported": [SUPPORTED_CRYPTOSUITE]
             }
         }
         credential_configurations = {
@@ -566,22 +584,18 @@ class Oid4vciService:
             return iss
 
         elif proof_type == "ldp_vp":
-            ldp_vp = proof.get("ldp_vp")
-            if not isinstance(ldp_vp, Mapping):
-                raise InvalidProofError("Missing or malformed ldp_vp presentation in proof.")
-            holder = ldp_vp.get("holder")
-            if not isinstance(holder, str) or not holder.startswith("did:key:z"):
-                raise InvalidProofError(f"Holder in ldp_vp must be a valid did:key (got {holder!r}).")
-            vp_proof = ldp_vp.get("proof")
-            if not isinstance(vp_proof, Mapping):
-                raise InvalidProofError("Missing proof in ldp_vp presentation.")
-            challenge = vp_proof.get("challenge")
-            if not challenge:
-                raise InvalidNonceError("Missing challenge (nonce) in ldp_vp proof.")
-            if expected_nonce and challenge != expected_nonce:
-                raise InvalidNonceError(f"Challenge mismatch: expected {expected_nonce!r}, got {challenge!r}.")
-            self.validate_and_consume_c_nonce(challenge)
-            return holder
+            # SEC-01: verify the Data Integrity signature, purpose, domain, challenge and key
+            # binding before anything else; the c_nonce is consumed only after that succeeds.
+            verified = verify_ldp_vp_key_proof(
+                proof.get("ldp_vp"),
+                credential_issuer=self._base_issuer_url,
+                expected_challenge=expected_nonce,
+                canonicalizer=self._di_canonicalizer,
+                signer=self._di_signer,
+                did_resolver=self._di_resolver,
+            )
+            self.validate_and_consume_c_nonce(verified.challenge)
+            return verified.holder_did
 
         else:
             raise UnsupportedProofTypeError(
