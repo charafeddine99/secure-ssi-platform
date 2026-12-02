@@ -11,6 +11,7 @@ the caller. Synthetic keys and offers only.
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import pytest
@@ -115,6 +116,12 @@ def test_owner_follows_the_wallet_bound_to_the_proven_did(test_persistence_manag
     token, nonce = _offer_and_token()
     holder = _login("holder")
     wallet = client.post("/api/v1/wallets", json={}, headers=holder)
+    if wallet.status_code == 401 and "ACCESS_TOKEN_REVOKED" in wallet.text:
+        # An earlier test ended the fixture holder's sessions; revocation compares whole
+        # seconds, so a token issued in that same second counts as revoked. Sign in again.
+        time.sleep(1.5)
+        holder = _login("holder")
+        wallet = client.post("/api/v1/wallets", json={}, headers=holder)
     assert wallet.status_code == 201, wallet.text
     wallet_id, holder_did = wallet.json()["walletId"], wallet.json()["holderDid"]
     issuer = client.get("/api/v1/oid4vci/.well-known/openid-credential-issuer").json()["credential_issuer"]
