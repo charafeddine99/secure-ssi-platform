@@ -16,4 +16,4 @@ MSYS_NO_PATHCONV=1 docker exec "$I" sh -c 'rm -f "$IDENTITY_REVOCATION_ANCHOR_PA
 # Rate-limit counters live in the isolated Redis; carrying them between stages makes TOTP-based steps time out.
 RD=audit-20261121-redis-1
 docker inspect "$RD" --format '{{index .Config.Labels "com.docker.compose.project"}}' | grep -qx audit-20261121 || { echo "refusing"; exit 1; }
-docker exec "$RD" redis-cli FLUSHALL >/dev/null && echo "isolated redis counters cleared"
+docker exec "$RD" sh -c '[ -z "$REDIS_PASSWORD" ] || export REDISCLI_AUTH="$REDIS_PASSWORD"; redis-cli FLUSHALL' >/dev/null && echo "isolated redis counters cleared"
