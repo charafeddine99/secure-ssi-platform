@@ -99,6 +99,8 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
             "/api/v1/identity/auth/mfa/totp",
             "/api/v1/identity/auth/register",
             "/api/v1/oid4vci/token",
+            # SEC-02: the unauthenticated nonce endpoint writes a record per call.
+            "/api/v1/oid4vci/nonce",
             "/api/v1/oid4vci/credential",
             "/api/v1/identity/credentials/sign",
             "/api/v1/recovery/request",

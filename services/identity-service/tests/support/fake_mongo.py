@@ -184,6 +184,21 @@ class FakeCollection:
                     return deepcopy(document) if return_document else before
             return None
 
+    def delete_one(self, filters: dict[str, Any]) -> FakeWriteResult:
+        with _FAKE_LOCK:
+            for idx, document in enumerate(self.documents):
+                if _matches(document, filters):
+                    del self.documents[idx]
+                    return FakeWriteResult(matched_count=1)
+            return FakeWriteResult(matched_count=0)
+
+    def delete_many(self, filters: dict[str, Any]) -> FakeWriteResult:
+        with _FAKE_LOCK:
+            kept = [document for document in self.documents if not _matches(document, filters)]
+            removed = len(self.documents) - len(kept)
+            self.documents[:] = kept
+            return FakeWriteResult(matched_count=removed)
+
     def create_indexes(self, indexes: list[Any]) -> list[str]:
         self.indexes.extend(indexes)
         return [index.document["name"] for index in indexes]

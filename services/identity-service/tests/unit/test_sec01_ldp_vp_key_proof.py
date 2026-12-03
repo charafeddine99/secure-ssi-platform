@@ -79,7 +79,6 @@ def sign_vp(
 
 @pytest.fixture()
 def service() -> Oid4vciService:
-    Oid4vciService.reset_shared_state()
     return Oid4vciService(
         offer_repository=None,  # type: ignore[arg-type]
         credential_repository=None,  # type: ignore[arg-type]
@@ -104,14 +103,14 @@ def nonce_of(service: Oid4vciService) -> str:
 
 
 def is_unused(service: Oid4vciService, nonce: str) -> bool:
-    return service._nonces[nonce][1] is False
+    return service.transient_store.nonce_state(nonce)["consumed"] is False
 
 
 # 1. valid proof ------------------------------------------------------------------------------
 def test_valid_ldp_vp_is_accepted_and_returns_the_verified_holder(service, holder) -> None:
     nonce = nonce_of(service)
     assert submit(service, sign_vp(holder, nonce), nonce) == holder.did
-    assert service._nonces[nonce][1] is True  # consumed only after verification
+    assert service.transient_store.nonce_state(nonce)["consumed"] is True  # consumed only after verification
 
 
 def test_holder_field_is_optional_and_binding_comes_from_the_verification_method(service, holder) -> None:
@@ -223,7 +222,8 @@ def test_challenge_the_issuer_never_issued_is_rejected(service, holder) -> None:
 
 def test_expired_c_nonce_is_rejected(service, holder) -> None:
     nonce = nonce_of(service)
-    service._nonces[nonce] = (datetime.now(UTC) - timedelta(seconds=1), False)
+    service.transient_store.put_nonce(nonce + "-expired", expires_at=datetime.now(UTC) - timedelta(seconds=1))
+    nonce = nonce + "-expired"
     with pytest.raises(InvalidNonceError, match="expired"):
         submit(service, sign_vp(holder, nonce), nonce)
 

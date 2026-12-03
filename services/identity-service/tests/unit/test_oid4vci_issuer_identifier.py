@@ -70,7 +70,6 @@ def test_malformed_identifier_is_refused_in_every_environment(value) -> None:
 
 # ---------------------------------------------------------------- JWT proof audience
 def _service() -> Oid4vciService:
-    Oid4vciService.reset_shared_state()
     return Oid4vciService(
         offer_repository=None,  # type: ignore[arg-type]
         credential_repository=None,  # type: ignore[arg-type]
@@ -118,7 +117,7 @@ def test_jwt_proof_for_any_other_audience_is_refused(audience) -> None:
     proof, nonce, _ = _proof(service, audience)
     with pytest.raises(InvalidProofError, match="audience"):
         service.validate_holder_proof(proof, expected_nonce=nonce)
-    assert service._nonces[nonce][1] is False  # a refused proof does not use up the nonce
+    assert service.transient_store.nonce_state(nonce)["consumed"] is False  # a refused proof does not use up the nonce
 
 
 def test_metadata_names_the_configured_identifier() -> None:

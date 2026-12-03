@@ -185,6 +185,13 @@ class MemoryCollection:
                 return _WriteResult(matched_count=1, deleted_count=1)
         return _WriteResult(matched_count=0)
 
+    def delete_many(self, filters: dict[str, Any]) -> _WriteResult:
+        with self._lock:
+            kept = [document for document in self.documents if not _matches(document, filters)]
+            removed = len(self.documents) - len(kept)
+            self.documents[:] = kept
+            return _WriteResult(matched_count=removed, deleted_count=removed)
+
     def create_indexes(self, indexes: list[Any]) -> list[str]:
         self.indexes.extend(indexes)
         return [

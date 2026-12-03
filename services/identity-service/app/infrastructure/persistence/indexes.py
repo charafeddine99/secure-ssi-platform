@@ -5,6 +5,10 @@ from pymongo.database import Database
 from pymongo.errors import OperationFailure, PyMongoError
 
 from app.domain.persistence import PersistenceUnavailableError
+from app.infrastructure.persistence.oid4vci_transient_store import (
+    OID4VCI_ACCESS_TOKENS_COLLECTION,
+    OID4VCI_NONCES_COLLECTION,
+)
 
 
 USERS_COLLECTION = "users"
@@ -24,6 +28,10 @@ TRUST_REGISTRY_COLLECTION = "trust_registry"
 WALLET_BACKUPS_COLLECTION = "wallet_backups"
 WALLET_RESTORE_JOBS_COLLECTION = "wallet_restore_jobs"
 PLATFORM_BACKUPS_COLLECTION = "platform_backups"
+# Collections owned by step_up_service / webauthn_service (names must match theirs).
+STEP_UP_TOKENS_TTL_COLLECTION = "step_up_tokens"
+WEBAUTHN_CHALLENGES_TTL_COLLECTION = "webauthn_challenges"
+TRANSIENT_TTL_INDEX = IndexModel([("expiresAt", ASCENDING)], expireAfterSeconds=0, name="ttl_expires_at")
 
 USER_INDEXES = (
     IndexModel(
@@ -491,6 +499,16 @@ def ensure_mongo_indexes(database: Database[dict[str, Any]]) -> None:
             list(WALLET_RESTORE_JOB_INDEXES)
         )
         database[PLATFORM_BACKUPS_COLLECTION].create_indexes(list(PLATFORM_BACKUP_INDEXES))
+        # SEC-02: single-use security records expire by themselves. OID4VCI nonces and access
+        # tokens; used step-up token ids (kept only until the token itself expires); WebAuthn
+        # challenges (one per session and purpose, useless after their expiry).
+        for name in (
+            OID4VCI_NONCES_COLLECTION,
+            OID4VCI_ACCESS_TOKENS_COLLECTION,
+            STEP_UP_TOKENS_TTL_COLLECTION,
+            WEBAUTHN_CHALLENGES_TTL_COLLECTION,
+        ):
+            database[name].create_indexes([TRANSIENT_TTL_INDEX])
     except PyMongoError as error:
         raise PersistenceUnavailableError(
             "MongoDB indexes could not be ensured."

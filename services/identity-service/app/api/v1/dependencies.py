@@ -207,6 +207,7 @@ from app.infrastructure.persistence.indexes import (
 from app.application.ports.oid4vci_repository import CredentialOfferRepository
 from app.application.ports.oid4vp_repository import VerificationSessionRepository
 from app.infrastructure.persistence.oid4vci_repository import MongoCredentialOfferRepository
+from app.infrastructure.persistence.oid4vci_transient_store import Oid4vciTransientStore
 from app.infrastructure.persistence.blockchain_anchor_repository import (
     MongoBlockchainAnchorRepository,
 )
@@ -1455,8 +1456,11 @@ def get_oid4vci_service(
     status_list_service: StatusListService = Depends(get_status_list_service),
     credential_issuance_service: CredentialApiService = Depends(get_credential_issuance_api_service),
     wallet_repo: HolderWalletRepository = Depends(get_holder_wallet_repository),
+    manager: MongoConnectionManager = Depends(get_mongo_connection_manager),
 ) -> Oid4vciService:
     return Oid4vciService(
+        # SEC-02/COND-A: nonces and access tokens in the shared database, never in this process.
+        transient_store=Oid4vciTransientStore.for_database(manager.database),
         offer_repository=offer_repo,
         credential_repository=credential_repo,
         audit_repository=audit_repo,
