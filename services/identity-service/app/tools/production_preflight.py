@@ -70,10 +70,11 @@ SECRET_NAMES = (
 )
 DATABASE_PASSWORDS = (
     "MONGO_INITDB_ROOT_PASSWORD", "MONGO_APP_PASSWORD", "MONGO_RECOVERY_PASSWORD", "MONGO_INTEL_PASSWORD",
-    "MONGO_LEDGER_PASSWORD", "MONGO_BACKUP_READER_PASSWORD",
+    "MONGO_LEDGER_PASSWORD", "MONGO_BACKUP_READER_PASSWORD", "REDIS_PASSWORD",
 )
 KEYS_32_BYTES = (
     "IDENTITY_MFA_FACTOR_KEY_BASE64", "IDENTITY_REVOCATION_LEDGER_MAC_KEY_BASE64", "RECOVERY_SHARE_ENVELOPE_KEY_BASE64",
+    "GATEWAY_LOGIN_SPRAY_KEY_BASE64",
 )
 # Pairs the deployment shares on purpose (docker-compose falls back from one to the other).
 SHARED_ON_PURPOSE = {frozenset({"IDENTITY_STEP_UP_SECRET", "RECOVERY_STEP_UP_SECRET"})}
@@ -253,6 +254,19 @@ class Preflight:
             self.add(cat, f"throttle store failure mode: {throttle.store_failure_mode}", PASS, critical=False)
         self.ok(cat, "gateway password-spraying guard enabled", _flag(self.values, "GATEWAY_LOGIN_SPRAY_GUARD_ENABLED"),
                 note="set GATEWAY_LOGIN_SPRAY_GUARD_ENABLED=true")
+        # COND-A: per-replica memory counts let N gateway replicas allow N times every limit.
+        redis_url = self.values.get("GATEWAY_REDIS_URL", "").strip()
+        self.ok(cat, "gateway rate limits shared by all replicas (GATEWAY_RATE_LIMIT_STORE=redis)",
+                self.values.get("GATEWAY_RATE_LIMIT_STORE", "memory").strip().casefold() == "redis"
+                and redis_url.startswith(("redis://", "rediss://")) and not _placeholder(redis_url),
+                note="set GATEWAY_RATE_LIMIT_STORE=redis and GATEWAY_REDIS_URL")
+        try:
+            url_password = unquote(urlsplit(redis_url).password or "")
+        except ValueError:
+            url_password = ""
+        password = self.values.get("REDIS_PASSWORD", "")
+        self.ok(cat, "GATEWAY_REDIS_URL authenticates with REDIS_PASSWORD",
+                bool(password) and url_password == password, note="Redis must require the password the gateway uses")
 
     def organization_authorization(self) -> None:
         cat = "Organization authorization"
