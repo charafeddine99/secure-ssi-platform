@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from secrets import token_urlsafe
@@ -11,6 +12,7 @@ from app.application.ports.managed_keys import (
 )
 from app.core.config import RecoverySettings
 from app.domain.recovery import (
+    RecoveryAuthorizationError,
     RecoveryConflictError,
     RecoveryNotFoundError,
     RecoveryPersistenceError,
@@ -19,6 +21,7 @@ from app.domain.recovery import (
 
 
 Clock = Callable[[], datetime]
+_LOGGER = logging.getLogger(__name__)
 
 
 class IdentityManagedKeyRecoveryGateway(ManagedKeyRecoveryGateway):
@@ -56,6 +59,85 @@ class IdentityManagedKeyRecoveryGateway(ManagedKeyRecoveryGateway):
         except httpx.HTTPError as error:
             raise RecoveryPersistenceError("Identity ownership check is unavailable.") from error
         self._require_success(response, ownership=True)
+
+    def require_unmanaged_did(self, *, did: str, user_id: str) -> None:
+        token = self._assertion(
+            scope="did:custody:read",
+            wallet_id="",
+            owner_user_id=user_id,
+            request_id=token_urlsafe(12),
+        )
+        try:
+            response = self._client.post(
+                "/internal/v1/recovery/dids/custody",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"did": did},
+            )
+            response.raise_for_status()
+            managed = response.json()["managed"]
+        except (httpx.HTTPError, KeyError, TypeError, ValueError) as error:
+            raise RecoveryPersistenceError(
+                "Identity DID custody check is unavailable."
+            ) from error
+        if managed is not False:
+            raise RecoveryConflictError(
+                "A Guardian key must not be held by the platform."
+            )
+
+    def notify_owner(
+        self,
+        *,
+        event: str,
+        wallet_id: str,
+        owner_user_id: str,
+        request_id: str,
+    ) -> None:
+        """Asks identity to e-mail the wallet owner (scope "account:notify"). Never blocks a recovery."""
+        token = self._assertion(
+            scope="account:notify",
+            wallet_id=wallet_id,
+            owner_user_id=owner_user_id,
+            request_id=request_id,
+        )
+        try:
+            response = self._client.post(
+                "/internal/v1/recovery/notifications",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"event": event, "walletId": wallet_id, "requestId": request_id},
+            )
+        except httpx.HTTPError as error:
+            _LOGGER.warning("Recovery owner notice was not delivered to identity (%s)", type(error).__name__)
+            return
+        if response.status_code != 202:
+            _LOGGER.warning("Identity refused the recovery owner notice (HTTP %s)", response.status_code)
+
+    def require_active_session(
+        self,
+        *,
+        user_id: str,
+        session_id: str,
+        issued_at: int,
+    ) -> None:
+        token = self._assertion(
+            scope="session:read",
+            wallet_id="",
+            owner_user_id=user_id,
+            request_id=token_urlsafe(12),
+        )
+        try:
+            response = self._client.post(
+                "/internal/v1/recovery/sessions/check",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"sessionId": session_id, "issuedAt": issued_at},
+            )
+            response.raise_for_status()
+            active = response.json()["active"]
+        except (httpx.HTTPError, KeyError, TypeError, ValueError) as error:
+            raise RecoveryPersistenceError(
+                "Identity session check is unavailable."
+            ) from error
+        if active is not True:
+            raise RecoveryAuthorizationError("The session has been revoked.")
 
     def rotate_for_recovery(
         self,

@@ -21,6 +21,7 @@ from app.domain.exceptions import (
     ExistingProofError,
     InvalidAccessTokenError,
     InvalidCredentialsError,
+    LoginThrottledError,
     PermissionDeniedError,
     UnknownIssuerError,
     UserDisabledError,
@@ -192,6 +193,12 @@ async def authentication_error_handler(
         code = "AUTH_CONFIGURATION_ERROR"
         message = "Authentication is not safely configured."
         headers.pop("WWW-Authenticate")
+    elif isinstance(error, LoginThrottledError):
+        status_code = 429
+        code = "LOGIN_THROTTLED"
+        message = "Too many sign-in attempts. Try again later."
+        headers.pop("WWW-Authenticate")
+        headers["Retry-After"] = str(error.retry_after)
     elif isinstance(error, PermissionDeniedError):
         status_code = 403
         code = "PERMISSION_DENIED"
@@ -598,7 +605,41 @@ async def unexpected_error_handler(
     )
 
 
+async def coded_backup_error_handler(request: Request, error: Exception) -> JSONResponse:
+    """WP-28 backup/restore errors carry a safe code, status and message."""
+    return build_error_response(
+        request_id=_request_id(request),
+        status_code=int(getattr(error, "status_code", 400)),
+        code=str(getattr(error, "code", "BACKUP_ERROR")),
+        message=str(error) or "The backup operation could not be completed.",
+    )
+
+
+async def account_security_error_handler(request: Request, error: Exception) -> JSONResponse:
+    """Password reset, authenticator management and throttle-store refusals: fixed, safe codes."""
+    from app.domain.exceptions import AccountSecurityError
+
+    assert isinstance(error, AccountSecurityError)
+    headers = {"Cache-Control": "no-store"}
+    if error.retry_after is not None:
+        headers["Retry-After"] = str(error.retry_after)
+    return build_error_response(
+        request_id=_request_id(request),
+        status_code=error.status_code,
+        code=error.code,
+        message=error.message,
+        headers=headers,
+    )
+
+
 def install_exception_handlers(app: FastAPI) -> None:
+    from app.application.services.platform_backup_service import PlatformBackupError
+    from app.application.services.wallet_backup_service import WalletBackupError
+    from app.domain.exceptions import AccountSecurityError
+
+    app.add_exception_handler(AccountSecurityError, cast(Any, account_security_error_handler))
+    app.add_exception_handler(WalletBackupError, cast(Any, coded_backup_error_handler))
+    app.add_exception_handler(PlatformBackupError, cast(Any, coded_backup_error_handler))
     app.add_exception_handler(
         RequestValidationError,
         cast(Any, request_validation_error_handler),
@@ -637,4 +678,8 @@ def install_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(RepositoryError, cast(Any, repository_error_handler))
     app.add_exception_handler(HTTPException, cast(Any, http_error_handler))
     app.add_exception_handler(DidResolutionError, cast(Any, did_resolution_error_handler))
+    from app.api.v1.organizations import organization_error_handler
+    from app.domain.organization import OrganizationError
+
+    app.add_exception_handler(OrganizationError, cast(Any, organization_error_handler))
     app.add_exception_handler(Exception, cast(Any, unexpected_error_handler))

@@ -1,3 +1,11 @@
+from app.core.shared_state import (
+    UNAVAILABLE_RETRY_AFTER,
+    SharedState,
+    SharedStateUnavailable,
+    hashed,
+    shared_state,
+)
+from app.core.telemetry import client_address
 import time
 import uuid
 from collections import OrderedDict
@@ -77,6 +85,7 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
         window_seconds: int = 60,
         sensitive_requests: int = 30,
         max_clients: int = 10_000,
+        shared: SharedState | None | str = "auto",
     ):
         super().__init__(app)
         if max_clients < 1:
@@ -86,13 +95,22 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
         self.window_seconds = window_seconds
         self.max_clients = max_clients
         self.clients: OrderedDict[str, list[float]] = OrderedDict()
+        # COND-A: GATEWAY_RATE_LIMIT_STORE=redis shares the counts between replicas.
+        self.shared = shared_state() if shared == "auto" else shared
 
     def _is_sensitive_path(self, path: str) -> bool:
         sensitive_prefixes = (
             "/api/v1/auth/login",
             "/api/v1/identity/auth/login",
             "/api/v1/identity/auth/token",
+            "/api/v1/identity/auth/password-reset",
+            # SEC-04: second-factor code checks get the strict per-address limit too.
+            "/api/v1/identity/auth/step-up",
+            "/api/v1/identity/auth/mfa/totp",
+            "/api/v1/identity/auth/register",
             "/api/v1/oid4vci/token",
+            # SEC-02: the unauthenticated nonce endpoint writes a record per call.
+            "/api/v1/oid4vci/nonce",
             "/api/v1/oid4vci/credential",
             "/api/v1/identity/credentials/sign",
             "/api/v1/recovery/request",
@@ -101,7 +119,7 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
         return any(path.startswith(prefix) for prefix in sensitive_prefixes)
 
     async def dispatch(self, request: Request, call_next):
-        client_ip = request.client.host if request.client else "127.0.0.1"
+        client_ip = client_address(request)
         now = time.time()
         path = request.url.path
 
@@ -111,7 +129,29 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
 
         is_sensitive = self._is_sensitive_path(path)
         effective_limit = self.sensitive_requests if is_sensitive else self.max_requests
-        rate_key = f"{client_ip}:{'sensitive' if is_sensitive else 'standard'}"
+        tier = "sensitive" if is_sensitive else "standard"
+        rate_key = f"{client_ip}:{tier}"
+
+        if self.shared is not None:
+            try:
+                decision = await self.shared.window(
+                    self.shared.key("rl", tier, hashed(client_ip)),
+                    limit=effective_limit, window_seconds=self.window_seconds,
+                )
+            except SharedStateUnavailable:
+                if is_sensitive:
+                    # Fail closed, briefly: sign-in, second factor, tokens and resets are never
+                    # counted per replica, so spreading them over replicas cannot raise the limit.
+                    return self._unavailable(request)
+                # Ordinary requests: keep a per-replica limit (never unlimited) until Redis is back.
+            else:
+                if not decision.allowed:
+                    return self._limited(request, effective_limit, decision.retry_after, decision.reset_epoch)
+                response: Response = await call_next(request)
+                response.headers["X-RateLimit-Limit"] = str(effective_limit)
+                response.headers["X-RateLimit-Remaining"] = str(max(0, effective_limit - decision.count))
+                response.headers["X-RateLimit-Reset"] = str(decision.reset_epoch)
+                return response
 
         if rate_key not in self.clients and len(self.clients) >= self.max_clients:
             # Bound per-process memory even if requests arrive with many client IPs.
@@ -125,25 +165,8 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
         remaining = max(0, effective_limit - len(timestamps))
 
         if len(timestamps) >= effective_limit:
-            correlation_id = getattr(request.state, "correlation_id", str(uuid.uuid4()))
             retry_after = int(self.window_seconds - (now - timestamps[0]))
-            return JSONResponse(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                content={
-                    "error": {
-                        "code": "RATE_LIMIT_EXCEEDED",
-                        "message": f"Rate limit of {effective_limit} requests per minute exceeded for this endpoint tier.",
-                        "correlation_id": correlation_id,
-                        "retry_after": retry_after
-                    }
-                },
-                headers={
-                    "Retry-After": str(retry_after),
-                    "X-RateLimit-Limit": str(effective_limit),
-                    "X-RateLimit-Remaining": "0",
-                    "X-RateLimit-Reset": str(reset_time),
-                }
-            )
+            return self._limited(request, effective_limit, retry_after, reset_time)
 
         timestamps.append(now)
         self.clients[rate_key] = timestamps
@@ -154,3 +177,39 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
         response.headers["X-RateLimit-Remaining"] = str(remaining - 1 if remaining > 0 else 0)
         response.headers["X-RateLimit-Reset"] = str(reset_time)
         return response
+
+    def _limited(self, request: Request, limit: int, retry_after: int, reset_time: int) -> JSONResponse:
+        correlation_id = getattr(request.state, "correlation_id", str(uuid.uuid4()))
+        return JSONResponse(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            content={
+                "error": {
+                    "code": "RATE_LIMIT_EXCEEDED",
+                    "message": f"Rate limit of {limit} requests per minute exceeded for this endpoint tier.",
+                    "correlation_id": correlation_id,
+                    "retry_after": retry_after
+                }
+            },
+            headers={
+                "Retry-After": str(retry_after),
+                "X-RateLimit-Limit": str(limit),
+                "X-RateLimit-Remaining": "0",
+                "X-RateLimit-Reset": str(reset_time),
+            }
+        )
+
+    @staticmethod
+    def _unavailable(request: Request) -> JSONResponse:
+        correlation_id = getattr(request.state, "correlation_id", str(uuid.uuid4()))
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "error": {
+                    "code": "RATE_LIMIT_STORE_UNAVAILABLE",
+                    "message": "This action is briefly unavailable. Try again in a few seconds.",
+                    "correlation_id": correlation_id,
+                    "retry_after": UNAVAILABLE_RETRY_AFTER,
+                }
+            },
+            headers={"Retry-After": str(UNAVAILABLE_RETRY_AFTER)},
+        )

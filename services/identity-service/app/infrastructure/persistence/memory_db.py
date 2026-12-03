@@ -11,6 +11,7 @@ capture only.
 """
 from __future__ import annotations
 
+import threading
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -22,6 +23,7 @@ from pymongo.errors import DuplicateKeyError
 @dataclass(frozen=True)
 class _WriteResult:
     matched_count: int
+    deleted_count: int = 0
 
 
 class _Cursor:
@@ -85,6 +87,7 @@ class MemoryCollection:
         self.unique_fields = unique_fields
         self.unique_compounds = unique_compounds
         self.indexes: list[Any] = []
+        self._lock = threading.Lock()
 
     def insert_one(self, document: dict[str, Any]) -> object:
         for existing in self.documents:
@@ -153,6 +156,42 @@ class MemoryCollection:
             return _WriteResult(matched_count=1)
         return _WriteResult(matched_count=0)
 
+    def find_one_and_update(
+        self,
+        filters: dict[str, Any],
+        update: dict[str, Any],
+        *,
+        return_document: Any = False,
+    ) -> dict[str, Any] | None:
+        """Atomic like MongoDB's: match, $set/$inc (a missing field counts as 0), return a copy.
+
+        ``return_document`` truthy (pymongo ``ReturnDocument.AFTER``) returns the updated document.
+        """
+        with self._lock:
+            for document in self.documents:
+                if _matches(document, filters):
+                    before = deepcopy(document)
+                    for field, value in update.get("$set", {}).items():
+                        _set_path(document, field, deepcopy(value))
+                    for field, increment in update.get("$inc", {}).items():
+                        _set_path(document, field, (_get_path(document, field) or 0) + increment)
+                    return deepcopy(document) if return_document else before
+            return None
+
+    def delete_one(self, filters: dict[str, Any]) -> _WriteResult:
+        for idx, document in enumerate(self.documents):
+            if _matches(document, filters):
+                del self.documents[idx]
+                return _WriteResult(matched_count=1, deleted_count=1)
+        return _WriteResult(matched_count=0)
+
+    def delete_many(self, filters: dict[str, Any]) -> _WriteResult:
+        with self._lock:
+            kept = [document for document in self.documents if not _matches(document, filters)]
+            removed = len(self.documents) - len(kept)
+            self.documents[:] = kept
+            return _WriteResult(matched_count=removed, deleted_count=removed)
+
     def create_indexes(self, indexes: list[Any]) -> list[str]:
         self.indexes.extend(indexes)
         return [
@@ -207,6 +246,7 @@ class MemoryDatabase:
             "verification_sessions": MemoryCollection(unique_fields=("sessionId",)),
             "blockchain_anchors": MemoryCollection(unique_fields=("anchorId",)),
             "trust_registry": MemoryCollection(unique_fields=("issuerDid",)),
+            "password_reset_tokens": MemoryCollection(unique_fields=("tokenHash",)),
         }
 
     def __getitem__(self, name: str) -> MemoryCollection:

@@ -8,7 +8,16 @@ from typing import Any, Mapping
 from app.application.ports.holder_wallet import HolderWalletRepository
 from app.application.ports.oid4vci_repository import CredentialOfferRepository
 from app.application.ports.repositories import CredentialRepository
+from app.application.ports.canonicalizer import CredentialCanonicalizer
+from app.application.ports.credential_signer import CredentialSigner
 from app.application.services.credential_api_service import CredentialApiService
+from app.application.services.oid4vci_di_vp_proof import (
+    SUPPORTED_CRYPTOSUITE,
+    verify_ldp_vp_key_proof,
+)
+from app.infrastructure.crypto.ed25519_signer import Ed25519CredentialSigner
+from app.infrastructure.crypto.jcs_canonicalizer import JcsCanonicalizer
+from app.services.did_resolver import DidKeyResolver, DidResolver
 from app.application.services.status_list_service import StatusListService
 from app.domain.oid4vci import (
     CredentialOffer,
@@ -31,6 +40,12 @@ from app.domain.persistence import (
 from app.domain.credential_status import CredentialStatus
 from app.infrastructure.persistence.repositories import MongoAuditEventRepository
 from app.infrastructure.persistence.mappers import new_object_id
+from app.infrastructure.persistence.memory_db import MemoryCollection
+from app.infrastructure.persistence.oid4vci_transient_store import (
+    NonceState,
+    Oid4vciTransientStore,
+    digest,
+)
 from app.services.credential_validator import (
     CREDENTIAL_PROFILE_CONTEXTS,
     VC_V2_CONTEXT,
@@ -51,16 +66,14 @@ CREDENTIAL_PROFILE_METADATA = {
 # Wrong transaction codes allowed per offer before it is revoked (OID4VCI §13.6).
 MAX_TX_CODE_ATTEMPTS = 5
 
-class Oid4vciService:
-    _SHARED_NONCES: dict[str, tuple[datetime, bool]] = {}
-    _SHARED_REDEEMED_CODES: set[str] = set()
-    _SHARED_ISSUED_TOKENS: dict[str, dict[str, Any]] = {}
+ACCESS_TOKEN_LIFETIME_SECONDS = 3600
+C_NONCE_LIFETIME_SECONDS = 600
 
-    @classmethod
-    def reset_shared_state(cls) -> None:
-        cls._SHARED_NONCES.clear()
-        cls._SHARED_REDEEMED_CODES.clear()
-        cls._SHARED_ISSUED_TOKENS.clear()
+
+class Oid4vciService:
+    """OID4VCI issuer. c_nonces and access tokens live in a shared, expiring store
+    (``Oid4vciTransientStore``, SEC-02/COND-A); the pre-authorized code is redeemed on the
+    shared offer document. No issuance state is kept in this process."""
 
     def __init__(
         self,
@@ -72,7 +85,15 @@ class Oid4vciService:
         credential_issuance_service: CredentialApiService,
         wallet_repository: HolderWalletRepository | None = None,
         base_issuer_url: str = "http://localhost:8001",
+        di_canonicalizer: CredentialCanonicalizer | None = None,
+        di_signer: CredentialSigner | None = None,
+        di_resolver: DidResolver | None = None,
+        transient_store: Oid4vciTransientStore | None = None,
     ) -> None:
+        # Data Integrity verification of ldp_vp key proofs (eddsa-jcs-2022, did:key).
+        self._di_canonicalizer = di_canonicalizer or JcsCanonicalizer()
+        self._di_signer = di_signer or Ed25519CredentialSigner()
+        self._di_resolver = di_resolver or DidKeyResolver()
         self._offers = offer_repository
         self._credentials = credential_repository
         self._audits = audit_repository
@@ -80,10 +101,20 @@ class Oid4vciService:
         self._issuance = credential_issuance_service
         self._wallets = wallet_repository
         self._base_issuer_url = base_issuer_url.rstrip("/")
-        # Shared in-memory storage for active c_nonces, redeemed pre-auth codes, and access tokens
-        self._nonces = self._SHARED_NONCES
-        self._redeemed_codes = self._SHARED_REDEEMED_CODES
-        self._issued_tokens = self._SHARED_ISSUED_TOKENS
+        # The application wires the MongoDB-backed store; a private in-memory one is only for
+        # unit tests that build the service directly (it still expires and sweeps records).
+        self._transient = transient_store or Oid4vciTransientStore(
+            nonces=MemoryCollection(), tokens=MemoryCollection()
+        )
+
+    @property
+    def transient_store(self) -> Oid4vciTransientStore:
+        return self._transient
+
+    @property
+    def credential_issuer(self) -> str:
+        """The configured Credential Issuer Identifier (metadata, offers and proof audience)."""
+        return self._base_issuer_url
 
     def get_issuer_metadata(self) -> dict[str, Any]:
         """
@@ -93,8 +124,10 @@ class Oid4vciService:
             "jwt": {
                 "proof_signing_alg_values_supported": ["EdDSA"]
             },
+            # For Data Integrity key proofs the values are cryptosuite identifiers; only this
+            # one is verified (see oid4vci_di_vp_proof).
             "ldp_vp": {
-                "proof_signing_alg_values_supported": ["Ed25519"]
+                "proof_signing_alg_values_supported": [SUPPORTED_CRYPTOSUITE]
             }
         }
         credential_configurations = {
@@ -337,35 +370,33 @@ class Oid4vciService:
     ) -> tuple[CredentialOffer, ...]:
         return self._offers.list_by_issuer(issuer_did, status=status, limit=limit)
 
-    def generate_c_nonce(self, lifetime_seconds: int = 600) -> dict[str, Any]:
+    def generate_c_nonce(self, lifetime_seconds: int = C_NONCE_LIFETIME_SECONDS) -> dict[str, Any]:
         """
         OID4VCI 1.0 Section 7.1 Nonce Endpoint.
-        Generates a fresh server-managed c_nonce with explicit lifetime semantics.
+        Generates a fresh server-managed c_nonce with explicit lifetime semantics; it is stored
+        (as a digest) in the shared store, so any instance can check and consume it.
         """
         now = datetime.now(timezone.utc)
         nonce = secrets.token_urlsafe(32)
-        expires_at = now + timedelta(seconds=lifetime_seconds)
-        self._nonces[nonce] = (expires_at, False)
+        self._transient.put_nonce(nonce, expires_at=now + timedelta(seconds=lifetime_seconds))
         return {"c_nonce": nonce, "c_nonce_expires_in": lifetime_seconds}
 
     def validate_and_consume_c_nonce(self, nonce: str) -> None:
         """
         Validates freshness and single-use of issuer c_nonce.
-        Fails closed on missing, expired, unknown, or replayed nonces.
+        Fails closed on missing, expired, unknown, or replayed nonces. The check and the
+        consumption are one atomic store operation, so of two instances racing for the same
+        nonce only one succeeds. A store failure raises PersistenceUnavailableError (503).
         """
         if not nonce:
             raise InvalidNonceError("Missing required issuer c_nonce.")
-        record = self._nonces.get(nonce)
-        if record is None:
+        refused = self._transient.consume_nonce(nonce)
+        if refused == NonceState.UNKNOWN:
             raise InvalidNonceError("Unknown or invalid issuer c_nonce.")
-        expires_at, consumed = record
-        if consumed:
+        if refused == NonceState.CONSUMED:
             raise InvalidNonceError("c_nonce has already been consumed (replay detected).")
-        now = datetime.now(timezone.utc)
-        if now >= expires_at:
+        if refused == NonceState.EXPIRED:
             raise InvalidNonceError("c_nonce has expired.")
-        # Mark consumed (single-use)
-        self._nonces[nonce] = (expires_at, True)
 
     def exchange_pre_authorized_code_for_token(
         self,
@@ -387,9 +418,6 @@ class Oid4vciService:
 
         if not pre_authorized_code:
             raise InvalidGrantError("invalid_request: pre-authorized_code is required.")
-
-        if pre_authorized_code in self._redeemed_codes:
-            raise InvalidGrantError("invalid_grant: Pre-authorized code has already been redeemed.")
 
         offer = self._offers.get_by_pre_authorized_code(pre_authorized_code)
         if offer is None:
@@ -416,23 +444,23 @@ class Oid4vciService:
                 )
             raise InvalidGrantError("invalid_grant: Invalid user PIN / transaction code.")
 
-        # Single-use enforcement: mark pre-authorized code as redeemed for token issuance
-        self._redeemed_codes.add(pre_authorized_code)
+        # Single use across every instance: one atomic update on the shared offer document.
+        if not self._offers.redeem_pre_authorized_code(offer.offer_id, now=now):
+            raise InvalidGrantError("invalid_grant: Pre-authorized code has already been redeemed.")
 
         token_id = f"oid4vci_tok_{secrets.token_urlsafe(32)}"
-        c_nonce_info = self.generate_c_nonce(lifetime_seconds=600)
+        c_nonce_info = self.generate_c_nonce(lifetime_seconds=C_NONCE_LIFETIME_SECONDS)
 
-        token_record = {
-            "token": token_id,
-            "offer_id": offer.offer_id,
-            "credential_configuration_ids": list(offer.credential_configuration_ids),
-            "subject_data": dict(offer.subject_data),
-            "issuer_did": offer.issuer_did,
-            "expires_at": now + timedelta(seconds=3600),
-            "created_at": now,
-            "bound_c_nonce": c_nonce_info["c_nonce"],
-        }
-        self._issued_tokens[token_id] = token_record
+        # Only the offer reference and digests are stored; the subject data stays on the offer.
+        self._transient.put_token(
+            token_id,
+            {
+                "offerId": offer.offer_id,
+                "credentialConfigurationIds": list(offer.credential_configuration_ids),
+                "boundNonceSha256": digest(c_nonce_info["c_nonce"]),
+            },
+            expires_at=now + timedelta(seconds=ACCESS_TOKEN_LIFETIME_SECONDS),
+        )
 
         first_config = (
             offer.credential_configuration_ids[0]
@@ -442,9 +470,9 @@ class Oid4vciService:
         return {
             "access_token": token_id,
             "token_type": "bearer",
-            "expires_in": 3600,
+            "expires_in": ACCESS_TOKEN_LIFETIME_SECONDS,
             "c_nonce": c_nonce_info["c_nonce"],
-            "c_nonce_expires_in": 600,
+            "c_nonce_expires_in": C_NONCE_LIFETIME_SECONDS,
             "authorization_details": [
                 {
                     "type": "openid_credential",
@@ -457,6 +485,8 @@ class Oid4vciService:
         self,
         proof: Mapping[str, Any] | None,
         expected_nonce: str | None = None,
+        *,
+        expected_nonce_sha256: str | None = None,
     ) -> str:
         """
         Validates holder proof-of-possession (RFC 8037 / OID4VCI 1.0 Final).
@@ -508,19 +538,19 @@ class Oid4vciService:
             if not isinstance(iss, str) or not iss.startswith("did:key:z"):
                 raise InvalidProofError(f"Proof iss must be a valid did:key string (got {iss!r}).")
 
+            # OID4VCI 1.0 F.1: aud MUST be the Credential Issuer Identifier, and only that.
+            # (No development, test or scheme-less aliases: a proof made for another issuer
+            # or test environment must not be accepted here.)
             aud = payload.get("aud")
-            valid_auds = {
-                self._base_issuer_url,
-                self._base_issuer_url.replace("http://", "").replace("https://", ""),
-                "http://testserver",
-                "http://localhost:8001",
-                "did:web:issuer.example",
-            }
-            aud_matched = False
+            issuer_identifier = self._base_issuer_url.rstrip("/")
+
+            def _is_issuer(value: Any) -> bool:
+                return isinstance(value, str) and value.rstrip("/") == issuer_identifier
+
             if isinstance(aud, list):
-                aud_matched = any(a in valid_auds or a.rstrip("/") in valid_auds for a in aud)
-            elif isinstance(aud, str):
-                aud_matched = (aud in valid_auds or aud.rstrip("/") in valid_auds)
+                aud_matched = any(_is_issuer(a) for a in aud)
+            else:
+                aud_matched = _is_issuer(aud)
             if not aud_matched:
                 raise InvalidProofError(f"Proof audience {aud!r} does not match issuer {self._base_issuer_url!r}.")
 
@@ -536,8 +566,11 @@ class Oid4vciService:
             proof_nonce = payload.get("nonce")
             if not proof_nonce:
                 raise InvalidNonceError("Missing nonce claim in proof payload.")
+            # The nonce values themselves never go into an error message (they reach logs and clients).
             if expected_nonce and proof_nonce != expected_nonce:
-                raise InvalidNonceError(f"Proof nonce mismatch: expected {expected_nonce!r}, got {proof_nonce!r}.")
+                raise InvalidNonceError("Proof nonce mismatch: it is not the expected c_nonce.")
+            if expected_nonce_sha256 and digest(str(proof_nonce)) != expected_nonce_sha256:
+                raise InvalidNonceError("Proof nonce mismatch: it is not the c_nonce bound to the access token.")
             self.validate_and_consume_c_nonce(proof_nonce)
 
             # Public key resolution
@@ -566,22 +599,20 @@ class Oid4vciService:
             return iss
 
         elif proof_type == "ldp_vp":
-            ldp_vp = proof.get("ldp_vp")
-            if not isinstance(ldp_vp, Mapping):
-                raise InvalidProofError("Missing or malformed ldp_vp presentation in proof.")
-            holder = ldp_vp.get("holder")
-            if not isinstance(holder, str) or not holder.startswith("did:key:z"):
-                raise InvalidProofError(f"Holder in ldp_vp must be a valid did:key (got {holder!r}).")
-            vp_proof = ldp_vp.get("proof")
-            if not isinstance(vp_proof, Mapping):
-                raise InvalidProofError("Missing proof in ldp_vp presentation.")
-            challenge = vp_proof.get("challenge")
-            if not challenge:
-                raise InvalidNonceError("Missing challenge (nonce) in ldp_vp proof.")
-            if expected_nonce and challenge != expected_nonce:
-                raise InvalidNonceError(f"Challenge mismatch: expected {expected_nonce!r}, got {challenge!r}.")
-            self.validate_and_consume_c_nonce(challenge)
-            return holder
+            # SEC-01: verify the Data Integrity signature, purpose, domain, challenge and key
+            # binding before anything else; the c_nonce is consumed only after that succeeds.
+            verified = verify_ldp_vp_key_proof(
+                proof.get("ldp_vp"),
+                credential_issuer=self._base_issuer_url,
+                expected_challenge=expected_nonce,
+                canonicalizer=self._di_canonicalizer,
+                signer=self._di_signer,
+                did_resolver=self._di_resolver,
+            )
+            if expected_nonce_sha256 and digest(verified.challenge) != expected_nonce_sha256:
+                raise InvalidNonceError("Proof nonce mismatch: the challenge is not the c_nonce bound to the access token.")
+            self.validate_and_consume_c_nonce(verified.challenge)
+            return verified.holder_did
 
         else:
             raise UnsupportedProofTypeError(
@@ -744,25 +775,25 @@ class Oid4vciService:
         credential_configuration_id: str | None,
         proof: Mapping[str, Any] | None,
         wallet_id: str = "wallet_holder_default",
-        owner_user_id: str | None = None,
     ) -> tuple[PersistedCredential, str, int]:
         """
         OID4VCI 1.0 Section 7.2 Protected Credential Endpoint.
         Requires Bearer access token and cryptographic holder proof-of-possession.
         Returns (persisted_credential, fresh_c_nonce, c_nonce_expires_in).
+
+        The caller is only the holder of an OID4VCI access token, not an authenticated
+        platform user, so it cannot say who owns the credential (SEC-01): the owner comes
+        only from the wallet bound to the verified holder DID, and stays empty otherwise.
         """
         if not access_token:
             raise InvalidTokenError("Authorization bearer token is missing or empty.")
 
-        token_info = self._issued_tokens.get(access_token)
+        # Shared store: a token from any instance is known here; unknown and expired look the same.
+        token_info = self._transient.get_token(access_token)
         if not token_info:
             raise InvalidTokenError("Invalid, unrecognized, or expired access token.")
 
-        now = datetime.now(timezone.utc)
-        if now >= token_info["expires_at"]:
-            raise InvalidTokenError("Access token has expired.")
-
-        offer = self._offers.get_by_offer_id(token_info["offer_id"])
+        offer = self._offers.get_by_offer_id(token_info["offerId"])
         if offer is None:
             raise InvalidTokenError("Associated credential offer was not found.")
         if offer.status == OfferStatus.CLAIMED:
@@ -776,9 +807,11 @@ class Oid4vciService:
             )
 
         # Cryptographically validate holder proof-of-possession and obtain verified holder DID
+        # The proof must carry the nonce bound to this token, and consuming it is atomic, so two
+        # concurrent requests with one token (on one or two instances) cannot both get past here.
         holder_did = self.validate_holder_proof(
             proof,
-            expected_nonce=token_info.get("bound_c_nonce"),
+            expected_nonce_sha256=token_info["boundNonceSha256"],
         )
         expected_holder = (
             offer.subject_data.get("recipient_did")
@@ -795,11 +828,13 @@ class Oid4vciService:
             holder_did=holder_did,
             cred_type=chosen_config,
             wallet_id=wallet_id,
-            owner_user_id=owner_user_id,
+            owner_user_id=None,
         )
+        # The offer is claimed now; the token can never be used again, so do not keep it.
+        self._transient.delete_token(access_token)
 
         # Generate next fresh nonce for subsequent interactions
-        fresh_nonce_info = self.generate_c_nonce(lifetime_seconds=600)
+        fresh_nonce_info = self.generate_c_nonce(lifetime_seconds=C_NONCE_LIFETIME_SECONDS)
         return (
             persisted,
             fresh_nonce_info["c_nonce"],
@@ -833,6 +868,10 @@ class Oid4vciService:
         if offer.user_pin and not secrets.compare_digest(offer.user_pin, user_pin or ""):
             self._offers.record_pin_failure(offer.offer_id, max_attempts=MAX_TX_CODE_ATTEMPTS)
             raise ValueError("Invalid user PIN provided for credential offer.")
+        # Use the code up before signing: of two concurrent claims (on one or two instances)
+        # only one goes on to sign and store a credential.
+        if not self._offers.redeem_pre_authorized_code(offer.offer_id, now=now):
+            raise OfferAlreadyClaimedError("Credential offer was already claimed.")
 
         cred_type = (
             offer.credential_configuration_ids[0]

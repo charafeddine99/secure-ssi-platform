@@ -2,6 +2,7 @@ import React from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { IconLock } from "@tabler/icons-react";
 import { useAuth } from "../context/AuthContext.ts";
+import { useOrganizationWorkspace, type GrantName } from "../context/OrganizationWorkspaceContext.ts";
 import type { AppRole, IdentityPermission } from "../api/session.ts";
 import { roleHomePath } from "./navigation.ts";
 import { ButtonLink } from "../components/ui/Button.tsx";
@@ -22,8 +23,11 @@ export const RoleGuard: React.FC<{
   children: React.ReactNode;
   allowedRole?: AppRole | AppRole[];
   requiredPermission?: IdentityPermission;
-}> = ({ children, allowedRole, requiredPermission }) => {
+  /** Also open to members whose organization grants this (issuer and verifier screens). */
+  organizationGrant?: GrantName;
+}> = ({ children, allowedRole, requiredPermission, organizationGrant }) => {
   const { user, status } = useAuth();
+  const workspace = useOrganizationWorkspace();
   const location = useLocation();
 
   if (status === "checking") {
@@ -40,6 +44,15 @@ export const RoleGuard: React.FC<{
   }
   if (!user) {
     return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  }
+  const roleAllows = !allowedRole || (Array.isArray(allowedRole) ? allowedRole : [allowedRole]).includes(user.role);
+  const permissionAllows = !requiredPermission || user.permissions.includes(requiredPermission);
+  if (organizationGrant && !(roleAllows && permissionAllows)) {
+    // Issuer and verifier screens also open for members of an organization that grants it.
+    if (workspace.allows(organizationGrant)) return <>{children}</>;
+    if (workspace.status === "loading" || workspace.status === "idle") {
+      return <Centered><div className="card"><LoadingState label="Checking your organizations" /></div></Centered>;
+    }
   }
   if (allowedRole) {
     const roles = Array.isArray(allowedRole) ? allowedRole : [allowedRole];

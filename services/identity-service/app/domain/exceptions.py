@@ -46,6 +46,18 @@ class InvalidCredentialsError(AuthenticationError):
     """The supplied login credentials cannot authenticate a local user."""
 
 
+class LoginThrottledError(AuthenticationError):
+    """Too many consecutive failed sign-ins for one username; retry later.
+
+    Raised the same way for existing and unknown usernames, so it reveals nothing
+    about which accounts exist.
+    """
+
+    def __init__(self, retry_after: int) -> None:
+        super().__init__("Too many sign-in attempts. Try again later.")
+        self.retry_after = max(1, int(retry_after))
+
+
 class InvalidAccessTokenError(AuthenticationError):
     """An access token is malformed, untrusted, or inconsistent."""
 
@@ -92,3 +104,74 @@ class AuthConfigurationError(AuthenticationError):
 
 class InvalidRoleError(ValueError):
     """A role value is outside the closed local RBAC allowlist."""
+
+
+class AccountSecurityError(Exception):
+    """A controlled refusal in password reset, authenticator management or sign-in throttling.
+
+    Subclasses fix the HTTP status, a stable code and a message that is safe to show; nothing in them names an
+    account, an address or a credential.
+    """
+
+    status_code = 400
+    code = "ACCOUNT_SECURITY_ERROR"
+    message = "The request was refused."
+
+    def __init__(self, message: str | None = None, *, retry_after: int | None = None) -> None:
+        super().__init__(message or self.message)
+        if message:
+            self.message = message
+        self.retry_after = None if retry_after is None else max(1, int(retry_after))
+
+
+class PasswordResetUnavailableError(AccountSecurityError):
+    status_code = 503
+    code = "PASSWORD_RESET_UNAVAILABLE"
+    message = "Password reset by e-mail is not available on this deployment."
+
+
+class PasswordResetTokenInvalidError(AccountSecurityError):
+    status_code = 400
+    code = "PASSWORD_RESET_LINK_INVALID"
+    message = "This reset link is invalid, already used or expired. Ask for a new one."
+
+
+class PasswordResetRateLimitedError(AccountSecurityError):
+    status_code = 429
+    code = "PASSWORD_RESET_RATE_LIMITED"
+    message = "Too many reset requests for this address. Try again later."
+
+
+class PasswordPolicyError(AccountSecurityError):
+    status_code = 422
+    code = "PASSWORD_POLICY_FAILED"
+    message = "The new password does not meet the password policy."
+
+
+class LoginThrottleUnavailableError(AccountSecurityError):
+    """The sign-in throttle store cannot be read and the deployment chose to refuse sign-in meanwhile."""
+
+    status_code = 503
+    code = "SIGN_IN_TEMPORARILY_UNAVAILABLE"
+    message = "Sign-in is temporarily unavailable. Try again shortly."
+
+
+class AuthenticatorNotFoundError(AccountSecurityError):
+    status_code = 404
+    code = "AUTHENTICATOR_NOT_FOUND"
+    message = "This security key is not registered to your account."
+
+
+class LastFactorError(AccountSecurityError):
+    status_code = 409
+    code = "LAST_AUTHENTICATOR"
+    message = (
+        "This is your last security key or authenticator. Add another one before you remove it, "
+        "so your account keeps a second factor."
+    )
+
+
+class FactorStateConflictError(AccountSecurityError):
+    status_code = 409
+    code = "AUTHENTICATORS_CHANGED"
+    message = "Your security keys changed while this request ran. Reload and try again."

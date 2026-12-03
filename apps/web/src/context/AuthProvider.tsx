@@ -3,6 +3,7 @@ import { authenticateBackend, resolveBackendSession, revokeBackendToken } from "
 import type { IdentityPermission } from "../api/session.ts";
 import { SESSION_EXPIRED_EVENT } from "../lib/http.ts";
 import { clearSessionMarker, hasSessionMarker, markSession } from "../lib/tokenStore.ts";
+import { clearOrganizationSelection } from "../lib/organizationWorkspace.ts";
 import { AuthContext, type AuthContextValue, type LoginResult, type SessionUser } from "./AuthContext.ts";
 
 /**
@@ -64,6 +65,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = useCallback(async () => {
     clearSessionMarker();
+    clearOrganizationSelection();
     setUser(null);
     setStatus("anonymous");
     setSessionExpired(false);

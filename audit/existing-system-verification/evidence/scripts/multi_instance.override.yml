@@ -1,0 +1,8 @@
+# SEC-02 / COND-A multi-instance tests on the ISOLATED audit stack only: identity-service and
+# api-gateway without fixed host ports, so each can run as two replicas (reached by container
+# address on the isolated network). Used with wp31.override.yml and --scale.
+services:
+  identity-service:
+    ports: !reset []
+  api-gateway:
+    ports: !reset []

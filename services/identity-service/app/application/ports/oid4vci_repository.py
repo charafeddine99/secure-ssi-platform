@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Protocol
 from app.domain.oid4vci import CredentialOffer, OfferStatus
 
@@ -12,6 +13,10 @@ class CredentialOfferRepository(Protocol):
         ...
 
     def record_pin_failure(self, offer_id: str, *, max_attempts: int) -> int: ...
+
+    def redeem_pre_authorized_code(self, offer_id: str, *, now: "datetime") -> bool:
+        """Atomically mark the offer's pre-authorized code as used; True only for the one caller that did."""
+        ...
 
     def mark_claimed(
         self,

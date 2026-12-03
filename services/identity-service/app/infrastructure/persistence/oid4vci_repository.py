@@ -120,6 +120,27 @@ class MongoCredentialOfferRepository(CredentialOfferRepository):
             raise PersistenceUnavailableError(f"Failed to record a PIN failure for offer {offer_id}.") from e
         return failures
 
+    def redeem_pre_authorized_code(self, offer_id: str, *, now: datetime) -> bool:
+        """Use the offer's pre-authorized code once (SEC-02/COND-A).
+
+        One conditional update on the shared offer document: pending, not expired and not yet
+        redeemed. When several identity-service instances receive the same code at once, exactly
+        one of them gets True. Replaces the per-process set of redeemed codes.
+        """
+        try:
+            redeemed = self._collection.find_one_and_update(
+                {
+                    "offerId": offer_id,
+                    "status": OfferStatus.PENDING.value,
+                    "expiresAt": {"$gt": now},
+                    "codeRedeemedAt": None,
+                },
+                {"$set": {"codeRedeemedAt": now}},
+            )
+        except PyMongoError as e:
+            raise PersistenceUnavailableError("Failed to redeem the pre-authorized code.") from e
+        return redeemed is not None
+
     def mark_claimed(
         self,
         offer_id: str,

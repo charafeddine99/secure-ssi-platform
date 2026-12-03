@@ -5,6 +5,10 @@ from pymongo.database import Database
 from pymongo.errors import OperationFailure, PyMongoError
 
 from app.domain.persistence import PersistenceUnavailableError
+from app.infrastructure.persistence.oid4vci_transient_store import (
+    OID4VCI_ACCESS_TOKENS_COLLECTION,
+    OID4VCI_NONCES_COLLECTION,
+)
 
 
 USERS_COLLECTION = "users"
@@ -21,6 +25,13 @@ CREDENTIAL_OFFERS_COLLECTION = "credential_offers"
 VERIFICATION_SESSIONS_COLLECTION = "verification_sessions"
 BLOCKCHAIN_ANCHORS_COLLECTION = "blockchain_anchors"
 TRUST_REGISTRY_COLLECTION = "trust_registry"
+WALLET_BACKUPS_COLLECTION = "wallet_backups"
+WALLET_RESTORE_JOBS_COLLECTION = "wallet_restore_jobs"
+PLATFORM_BACKUPS_COLLECTION = "platform_backups"
+# Collections owned by step_up_service / webauthn_service (names must match theirs).
+STEP_UP_TOKENS_TTL_COLLECTION = "step_up_tokens"
+WEBAUTHN_CHALLENGES_TTL_COLLECTION = "webauthn_challenges"
+TRANSIENT_TTL_INDEX = IndexModel([("expiresAt", ASCENDING)], expireAfterSeconds=0, name="ttl_expires_at")
 
 USER_INDEXES = (
     IndexModel(
@@ -80,6 +91,12 @@ CREDENTIAL_INDEXES = (
 )
 
 AUDIT_EVENT_INDEXES = (
+    IndexModel(
+        [("chainSeq", ASCENDING)],
+        unique=True,
+        partialFilterExpression={"chainSeq": {"$exists": True}},
+        name="uq_audit_events_chain_seq",
+    ),
     IndexModel(
         [("createdAt", DESCENDING)],
         name="ix_audit_events_created_at",
@@ -409,6 +426,28 @@ TRUST_REGISTRY_INDEXES = (
 )
 
 
+WALLET_BACKUP_INDEXES = (
+    IndexModel([("backupId", ASCENDING)], unique=True, name="uq_wallet_backups_backup_id"),
+    IndexModel(
+        [("walletId", ASCENDING), ("ownerUserId", ASCENDING), ("createdAt", DESCENDING)],
+        name="ix_wallet_backups_wallet_owner_created",
+    ),
+)
+WALLET_RESTORE_JOB_INDEXES = (
+    IndexModel([("restoreId", ASCENDING)], unique=True, name="uq_wallet_restore_jobs_restore_id"),
+    IndexModel(
+        [("walletId", ASCENDING), ("idempotencyKeyHash", ASCENDING)],
+        unique=True,
+        name="uq_wallet_restore_jobs_wallet_idempotency",
+    ),
+)
+PLATFORM_BACKUP_INDEXES = (
+    IndexModel([("backupId", ASCENDING)], unique=True, name="uq_platform_backups_backup_id"),
+    IndexModel([("createdAt", DESCENDING)], name="ix_platform_backups_created"),
+    IndexModel([("status", ASCENDING), ("expiresAt", ASCENDING)], name="ix_platform_backups_retention"),
+)
+
+
 def ensure_mongo_indexes(database: Database[dict[str, Any]]) -> None:
     try:
         _drop_deprecated_index(
@@ -455,6 +494,21 @@ def ensure_mongo_indexes(database: Database[dict[str, Any]]) -> None:
         database[TRUST_REGISTRY_COLLECTION].create_indexes(
             list(TRUST_REGISTRY_INDEXES)
         )
+        database[WALLET_BACKUPS_COLLECTION].create_indexes(list(WALLET_BACKUP_INDEXES))
+        database[WALLET_RESTORE_JOBS_COLLECTION].create_indexes(
+            list(WALLET_RESTORE_JOB_INDEXES)
+        )
+        database[PLATFORM_BACKUPS_COLLECTION].create_indexes(list(PLATFORM_BACKUP_INDEXES))
+        # SEC-02: single-use security records expire by themselves. OID4VCI nonces and access
+        # tokens; used step-up token ids (kept only until the token itself expires); WebAuthn
+        # challenges (one per session and purpose, useless after their expiry).
+        for name in (
+            OID4VCI_NONCES_COLLECTION,
+            OID4VCI_ACCESS_TOKENS_COLLECTION,
+            STEP_UP_TOKENS_TTL_COLLECTION,
+            WEBAUTHN_CHALLENGES_TTL_COLLECTION,
+        ):
+            database[name].create_indexes([TRANSIENT_TTL_INDEX])
     except PyMongoError as error:
         raise PersistenceUnavailableError(
             "MongoDB indexes could not be ensured."
