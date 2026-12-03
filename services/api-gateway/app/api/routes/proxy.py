@@ -14,6 +14,7 @@ from app.core.session import (
     session_token,
     set_session_cookie,
 )
+from app.core.shared_state import UNAVAILABLE_RETRY_AFTER, SharedStateUnavailable
 from app.core.spray_guard import SPRAY_GUARD
 from app.core.telemetry import client_address
 
@@ -302,6 +303,18 @@ async def get_system_status():
         "database": database_info
     }
 
+def _sign_in_unavailable(request: Request):
+    correlation_id = getattr(request.state, "correlation_id", str(uuid.uuid4()))
+    unavailable = error_response(
+        "SIGN_IN_UNAVAILABLE",
+        "Sign-in is briefly unavailable. Try again in a few seconds.",
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+        correlation_id,
+    )
+    unavailable.headers["Retry-After"] = str(UNAVAILABLE_RETRY_AFTER)
+    return unavailable
+
+
 # 1. Identity Service Proxy
 @router.api_route("/identity/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH"])
 async def proxy_identity(path: str, request: Request):
@@ -313,7 +326,10 @@ async def proxy_identity(path: str, request: Request):
         # different accounts failed from it; the per-IP rate limit and per-account throttle still apply.
         source = client_address(request)
         account = SPRAY_GUARD.account_ref(await request.body())
-        wait = SPRAY_GUARD.retry_after(source, account)
+        try:
+            wait = await SPRAY_GUARD.wait_seconds(source, account)
+        except SharedStateUnavailable:
+            return _sign_in_unavailable(request)
         if wait is not None:
             correlation_id = getattr(request.state, "correlation_id", str(uuid.uuid4()))
             paused = error_response(
@@ -326,7 +342,10 @@ async def proxy_identity(path: str, request: Request):
             return paused
     resp = await forward_request(target, request)
     if sign_in:
-        SPRAY_GUARD.record(source, account, resp.status_code)
+        try:
+            await SPRAY_GUARD.observe(source, account, resp.status_code)
+        except SharedStateUnavailable:
+            pass  # the answer is already decided; the store outage is logged by SharedState
     if request.method == "POST" and is_web_client(request):
         if normalized == "auth/token" and resp.status_code == status.HTTP_200_OK:
             return move_token_to_cookie(resp)

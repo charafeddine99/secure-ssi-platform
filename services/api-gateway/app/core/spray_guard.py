@@ -16,9 +16,14 @@ repeated offences up to a cap. It is never permanent and only sign-in is paused.
 that signed in successfully from the same address in the last 24 hours may still sign in, so the people
 sharing a NAT with an attacker keep working.
 
-Privacy: usernames are kept only as a keyed hash (HMAC with a random per-process key), only in memory and only
-for the window; nothing goes to disk or to logs. Client addresses are already held in memory by the rate
-limiter. Each gateway replica keeps its own counts, like the rate limiter.
+Privacy: usernames are kept only as a keyed hash (HMAC), only for the window; nothing goes to logs.
+
+Replicas (COND-A): with GATEWAY_RATE_LIMIT_STORE=redis the counts, pauses and known-good sign-ins live in
+the shared Redis (hashed client address, HMAC username, keys expire with their window), so a spray spread
+over several gateway replicas is counted once. The HMAC key must then be the same on every replica
+(GATEWAY_LOGIN_SPRAY_KEY_BASE64); without it the guard refuses to start in shared mode. If Redis cannot be
+reached, sign-in is refused briefly (503) rather than counted per replica. In memory mode each replica keeps
+its own counts with a random per-process key, as before.
 """
 
 from __future__ import annotations
@@ -34,6 +39,8 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+
+from app.core.shared_state import SharedState, load_spray_key, shared_state
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +99,11 @@ class LoginSprayGuard:
         clock: Callable[[], float] = time.monotonic,
         max_sources: int = 10_000,
         key: bytes | None = None,
+        shared: SharedState | None = None,
     ) -> None:
+        if settings.enabled and shared is not None and key is None:
+            raise RuntimeError("A shared spray guard needs GATEWAY_LOGIN_SPRAY_KEY_BASE64 on every replica.")
+        self._shared = shared
         self.settings = settings
         self._clock = clock
         self._max_sources = max_sources
@@ -164,6 +175,36 @@ class LoginSprayGuard:
                 self.settings.distinct_accounts, cooldown,
             )
 
+    async def wait_seconds(self, source: str, account: str | None) -> int | None:
+        """retry_after, from the shared store when there is one (raises SharedStateUnavailable)."""
+        if not self.enabled:
+            return None
+        if self._shared is None:
+            return self.retry_after(source, account)
+        return await self._shared.spray_wait(source, account, known_good_seconds=KNOWN_GOOD_SECONDS)
+
+    async def observe(self, source: str, account: str | None, status_code: int) -> None:
+        """record, into the shared store when there is one (raises SharedStateUnavailable)."""
+        if not self.enabled or account is None:
+            return
+        if self._shared is None:
+            self.record(source, account, status_code)
+            return
+        cooldown = await self._shared.spray_record(
+            source, account, status_code,
+            window_seconds=self.settings.window_seconds,
+            threshold=self.settings.distinct_accounts,
+            cooldown_seconds=self.settings.cooldown_seconds,
+            max_cooldown_seconds=self.settings.max_cooldown_seconds,
+            known_good_seconds=KNOWN_GOOD_SECONDS,
+            cap=_MAX_ACCOUNTS_PER_SOURCE,
+        )
+        if cooldown:
+            logger.warning(
+                "Sign-in paused for one client address after %d different accounts failed (cool-down %d s)",
+                self.settings.distinct_accounts, cooldown,
+            )
+
     def _state(self, source: str) -> _Source:
         state = self._sources.get(source)
         if state is None:
@@ -175,4 +216,10 @@ class LoginSprayGuard:
         return state
 
 
-SPRAY_GUARD = LoginSprayGuard(load_spray_guard_settings())
+def build_spray_guard() -> LoginSprayGuard:
+    settings = load_spray_guard_settings()
+    shared = shared_state() if settings.enabled else None
+    return LoginSprayGuard(settings, key=load_spray_key(), shared=shared)
+
+
+SPRAY_GUARD = build_spray_guard()

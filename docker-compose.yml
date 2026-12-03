@@ -30,7 +30,14 @@ services:
       GATEWAY_LOGIN_SPRAY_WINDOW_SECONDS: ${GATEWAY_LOGIN_SPRAY_WINDOW_SECONDS:-600}
       GATEWAY_LOGIN_SPRAY_COOLDOWN_SECONDS: ${GATEWAY_LOGIN_SPRAY_COOLDOWN_SECONDS:-300}
       GATEWAY_LOGIN_SPRAY_MAX_COOLDOWN_SECONDS: ${GATEWAY_LOGIN_SPRAY_MAX_COOLDOWN_SECONDS:-900}
+      # COND-A: "redis" shares rate-limit and spray-guard counts between gateway replicas (memory = per replica).
+      GATEWAY_RATE_LIMIT_STORE: ${GATEWAY_RATE_LIMIT_STORE:-memory}
+      GATEWAY_REDIS_URL: ${GATEWAY_REDIS_URL:-}
+      GATEWAY_SHARED_STATE_PREFIX: ${GATEWAY_SHARED_STATE_PREFIX:-ssi:gateway}
+      GATEWAY_LOGIN_SPRAY_KEY_BASE64: ${GATEWAY_LOGIN_SPRAY_KEY_BASE64:-}
     depends_on:
+      redis:
+        condition: service_healthy
       identity-service:
         condition: service_healthy
       fraud-service:
@@ -341,10 +348,16 @@ services:
 
   redis:
     image: redis:7-alpine
+    # REDIS_PASSWORD set: clients must authenticate (needed when the gateway shares state here).
+    # The password goes into a config file readable only by the redis user (not onto the command line),
+    # and the image's entrypoint still starts the server as the unprivileged redis user.
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    command: ["sh", "-c", "if [ -n \"$$REDIS_PASSWORD\" ]; then umask 077; printf 'requirepass %s\\n' \"$$REDIS_PASSWORD\" > /tmp/redis-auth.conf; chown redis /tmp/redis-auth.conf; exec docker-entrypoint.sh /tmp/redis-auth.conf; fi; exec docker-entrypoint.sh redis-server"]
     ports: ["127.0.0.1:6379:6379"]
     volumes: [redis_data:/data]
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "[ -z \"$$REDIS_PASSWORD\" ] || export REDISCLI_AUTH=\"$$REDIS_PASSWORD\"; redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
