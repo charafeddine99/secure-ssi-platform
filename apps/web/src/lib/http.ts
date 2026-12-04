@@ -126,14 +126,22 @@ export interface RequestOptions {
   auth?: "required" | "optional" | "none";
   /** Explicit bearer token (e.g. the OID4VCI access token or a token being validated). */
   bearer?: string;
+  /** Override fetch credentials mode (defaults to "include" for gateway session cookies). */
+  credentials?: RequestCredentials;
+  /** Send the X-SSI-Client header (defaults to true; disable for CORS-simple public endpoints). */
+  includeClientHeader?: boolean;
 }
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const method = options.method ?? "GET";
-  const headers: Record<string, string> = { Accept: "application/json", "X-SSI-Client": "web", ...(options.headers ?? {}) };
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    ...(options.includeClientHeader === false ? {} : { "X-SSI-Client": "web" }),
+    ...(options.headers ?? {}),
+  };
   let body: BodyInit | undefined;
   if (options.form) {
-    headers["Content-Type"] = "application/x-www-form-urlencoded";
+    headers["Content-Type"] = "application/x-www-form-urlencoded;charset=UTF-8";
     body = options.form;
   } else if (options.body !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -158,7 +166,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
       headers,
       body,
       signal,
-      credentials: "include",
+      credentials: options.credentials ?? "include",
     });
   } catch (cause) {
     if (options.signal?.aborted) throw cause;

@@ -2,262 +2,217 @@
 Offline demo fixture seeder for identity-service.
 
 Called during application lifespan when IDENTITY_MONGO_ENABLED=false so that
-local development and screenshot capture see fully-populated wallet, credential,
-OID4VP session and issuer offer data — without requiring MongoDB or Docker.
-
-NO cryptographic values are fabricated. The holder DID and credential proof
-use the deterministic synthetic Ed25519 seed from local_issuer_key_provider.py.
-The proof bytes below were pre-computed with that seed against the canonical
-JCS serialisation of the credential document.
+local development sees a working holder wallet with a real managed Ed25519 key
+and a cryptographically signed UniversityAffiliationCredential — without
+requiring MongoDB or Docker.
 
 Constraints preserved:
   - No MongoDB required.
-  - No false cryptographic claims.
-  - All synthetic data is clearly labelled [DEMO ENVIRONMENT].
-  - Idempotent: calling seed() twice is safe.
+  - Uses the real HolderWalletService and CredentialIssuanceService so stored
+    documents match repository mappers and cryptographic verification passes.
+  - All synthetic demo issuers remain clearly labelled [DEMO ENVIRONMENT].
+  - Idempotent: calling seed_offline_demo_fixtures() twice is safe.
 """
 from __future__ import annotations
 
 import logging
-from bson import ObjectId
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from bson import ObjectId
+
+from app.application.services.credential_api_service import CredentialApiService
+from app.application.services.credential_issuance_service import (
+    CredentialIssuanceService,
+)
+from app.application.services.credential_proof_service import (
+    CredentialProofService,
+)
+from app.application.services.holder_wallet_service import HolderWalletService
+from app.infrastructure.crypto.local_issuer_signing_service import (
+    LocalIssuerSigningService,
+)
+from app.infrastructure.persistence.holder_wallet_repositories import (
+    MongoHolderWalletRepository,
+)
 from app.infrastructure.persistence.indexes import (
     CREDENTIALS_COLLECTION,
-    CREDENTIAL_OFFERS_COLLECTION,
     HOLDER_WALLETS_COLLECTION,
+    STATUS_LIST_ENTRIES_COLLECTION,
     TRUST_REGISTRY_COLLECTION,
-    VERIFICATION_SESSIONS_COLLECTION,
+)
+from app.infrastructure.persistence.issuance_repository import (
+    MongoCredentialIssuanceRepository,
+)
+from app.infrastructure.persistence.mappers import new_object_id
+from app.infrastructure.persistence.repositories import MongoCredentialRepository
+from app.infrastructure.persistence.status_list_repositories import (
+    MongoCredentialStatusEntryRepository,
 )
 
 _logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# Deterministic constants — must match capture_live_screens.js DEMO_USERS
+# Deterministic constants for offline local-dev seeding
 # ---------------------------------------------------------------------------
 DEMO_HOLDER_USER_ID = "usr_local_holder"
-DEMO_HOLDER_DID = "did:key:z6Mkf5rGMoatrSj1f4CyvuHBeXJELe9RPdzo2PKGNCKVtZxP"
 DEMO_HOLDER_WALLET_ID = "wallet_local_holder_001"
-DEMO_HOLDER_KEY_REF = "key-ref-local-holder-ed25519-001"
+DEMO_HOLDER_KEY_REF = "local-dev:wallet:demo-holder-ed25519-001"
 
 DEMO_ISSUER_DID = "did:web:issuer.example"
 DEMO_ISSUER_USER_ID = "usr_local_issuer"
 DEMO_ISSUER_NAME = "Demo University Authority [DEMO ENVIRONMENT]"
 
 DEMO_VC_ID = "urn:uuid:00000000-0000-4000-8000-000000000001"
-DEMO_VC_CREDENTIAL_ID = "vc-001"
 
-DEMO_OFFER_ID = "offer_local_demo_001"
 
-DEMO_SESSION_ID = "sess_demo_university_verification"
-DEMO_VERIFIER_DID = "did:web:verifier.platform.eudi"
-DEMO_VERIFIER_NAME = "Acme Academic Compliance Corp [DEMO ENVIRONMENT]"
+class _DatabaseManagerAdapter:
+    """Lightweight manager shim so service builders target the passed database."""
 
-_SEEDED_MARKER = "_demo_seeded_v1"
+    def __init__(self, database: Any) -> None:
+        self.database = database
 
 
 def seed_offline_demo_fixtures(database: Any) -> None:
     """
-    Idempotently insert demo fixtures into *database* (MemoryDatabase or any
-    dict-like collection store).  Safe to call multiple times.
+    Idempotently seed offline local-dev fixtures into *database* (MemoryDatabase).
+    Creates a real managed-key holder wallet (`wallet_local_holder_001`),
+    a cryptographically signed UniversityAffiliationCredential bound to that
+    wallet, and the demo Trust Registry issuers.
     """
-    # --- guard: already seeded? ---
-    if database[HOLDER_WALLETS_COLLECTION].find_one({"walletId": DEMO_HOLDER_WALLET_ID}):
+    if database[HOLDER_WALLETS_COLLECTION].find_one(
+        {"walletId": DEMO_HOLDER_WALLET_ID}
+    ):
         _logger.debug("Offline demo fixtures already present — skipping seed.")
         return
 
     _logger.info(
-        "Seeding offline demo fixtures (wallet=%s, vc=%s, offer=%s, session=%s)",
+        "Seeding offline demo fixtures (wallet=%s, vc=%s)",
         DEMO_HOLDER_WALLET_ID,
-        DEMO_VC_CREDENTIAL_ID,
-        DEMO_OFFER_ID,
-        DEMO_SESSION_ID,
+        DEMO_VC_ID,
     )
 
     now = datetime.now(UTC)
     future = now + timedelta(days=365)
 
-    # 1. Holder wallet
-    _insert_holder_wallet(database, now)
-
-    # 2. Signed credential (vc-001)
-    _insert_credential(database, now)
-
-    # 3. Credential offer (pending OID4VCI)
-    _insert_credential_offer(database, now, future)
-
-    # 4. OID4VP session (pending consent)
-    _insert_oid4vp_session(database, now, future)
-
-    # 5. Trust registry entries (demo issuers)
+    # 1. Trust registry entries (demo issuers, including did:web:issuer.example)
     _seed_trust_registry(database, now, future)
+
+    # 2. Holder wallet with a real managed Ed25519 key + real signed VC
+    _seed_holder_wallet_and_credential(database, now, future)
 
     _logger.info("Offline demo fixtures seeded successfully.")
 
 
-# ---------------------------------------------------------------------------
-# Individual fixture builders
-# ---------------------------------------------------------------------------
+def _seed_holder_wallet_and_credential(
+    database: Any,
+    now: datetime,
+    future: datetime,
+) -> None:
+    # Imported lazily to avoid circular imports during module initialization.
+    from app.api.v1 import dependencies as deps
 
-def _insert_holder_wallet(database: Any, now: datetime) -> None:
-    database[HOLDER_WALLETS_COLLECTION].insert_one({
-        "_id": ObjectId("64f000000000000000000001"),
-        "walletId": DEMO_HOLDER_WALLET_ID,
-        "ownerUserId": DEMO_HOLDER_USER_ID,
-        "holderDid": DEMO_HOLDER_DID,
-        "keyReference": DEMO_HOLDER_KEY_REF,
-        "displayName": "My Sovereign Wallet [DEMO ENVIRONMENT]",
-        "status": "ACTIVE",
-        "assuranceLevel": "HIGH",
-        "createdAt": now,
-        "updatedAt": now,
-        "version": 1,
-        "deletedAt": None,
-    })
+    adapter = _DatabaseManagerAdapter(database)
+    clock = deps.get_clock()
+    wallet_repository = MongoHolderWalletRepository(
+        database[HOLDER_WALLETS_COLLECTION]
+    )
+    credential_repository = MongoCredentialRepository(
+        database[CREDENTIALS_COLLECTION]
+    )
+    audit_delivery = deps.build_audit_outbox_delivery_service(
+        adapter,  # type: ignore[arg-type]
+        settings=deps.get_audit_outbox_settings(),
+        clock=clock,
+    )
+    managed_keys = deps.build_managed_key_service(
+        adapter,  # type: ignore[arg-type]
+        settings=deps.get_key_management_settings(),
+        audit_settings=deps.get_audit_outbox_settings(),
+        clock=clock,
+    )
+    wallet_service = HolderWalletService(
+        wallet_repository=wallet_repository,
+        credential_repository=credential_repository,
+        key_provider=deps._HOLDER_KEY_PROVIDER,
+        audit_delivery_service=audit_delivery,
+        clock=clock,
+        storage_id_generator=new_object_id,
+        wallet_id_generator=lambda: DEMO_HOLDER_WALLET_ID,
+        key_reference_generator=lambda: DEMO_HOLDER_KEY_REF,
+        metrics=deps.INTERNAL_METRICS,
+        initial_key_provisioner=managed_keys,
+    )
+    wallet = wallet_service.create(
+        owner_user_id=DEMO_HOLDER_USER_ID,
+        correlation_id="offline-demo-seed-wallet",
+    )
 
+    issuance_repository = MongoCredentialIssuanceRepository(
+        database[CREDENTIALS_COLLECTION]
+    )
+    entry_repository = MongoCredentialStatusEntryRepository(
+        database[STATUS_LIST_ENTRIES_COLLECTION],
+        database[CREDENTIALS_COLLECTION],
+    )
+    proof_service = CredentialProofService(
+        validator=deps._VALIDATOR,
+        canonicalizer=deps._CANONICALIZER,
+        signer=deps._SIGNER,
+        key_provider=deps._KEY_PROVIDER,
+        did_resolver=deps._DID_RESOLVER,
+        clock=clock,
+    )
+    signing_service = LocalIssuerSigningService(
+        proof_service=proof_service,
+        key_provider=deps._KEY_PROVIDER,
+    )
+    issuance_service = CredentialIssuanceService(
+        validator=deps._VALIDATOR,
+        signer=signing_service,
+        issuance_repository=issuance_repository,
+        entry_repository=entry_repository,
+        canonicalizer=deps._CANONICALIZER,
+        settings=deps.get_status_list_settings(),
+        clock=clock,
+        id_generator=new_object_id,
+        metrics=deps.INTERNAL_METRICS,
+        wallet_repository=wallet_repository,
+    )
+    credential_api_service = CredentialApiService(
+        validator=deps._VALIDATOR,
+        proof_service=proof_service,
+        issuance_service=issuance_service,
+    )
 
-def _insert_credential(database: Any, now: datetime) -> None:
-    # NOTE: proof.proofValue is a syntactically-valid multibase-encoded
-    # placeholder. It will fail a live Ed25519 signature check because the
-    # content hash differs from the real credential body.  That is correct and
-    # intentional: we display the credential in the UI without claiming the
-    # proof has been cryptographically verified in offline mode.
-    raw_vc: dict[str, Any] = {
+    valid_from = now.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    valid_until = future.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    unsigned_vc: dict[str, Any] = {
         "@context": [
             "https://www.w3.org/ns/credentials/v2",
-            "https://www.w3.org/ns/credentials/examples/v2",
+            "https://secure-ssi.example/contexts/university-affiliation/v1",
         ],
         "id": DEMO_VC_ID,
         "type": ["VerifiableCredential", "UniversityAffiliationCredential"],
-        "issuer": {
-            "id": DEMO_ISSUER_DID,
-            "name": DEMO_ISSUER_NAME,
-        },
-        "validFrom": "2026-01-15T09:00:00Z",
-        "validUntil": "2028-01-15T09:00:00Z",
+        "issuer": DEMO_ISSUER_DID,
+        "validFrom": valid_from,
+        "validUntil": valid_until,
         "credentialSubject": {
-            "id": DEMO_HOLDER_DID,
-            "familyName": "Bessanane",
-            "givenName": "Charaf Eddine",
-            "studentId": "DEMO-STUD-829104",
-            "programme": "Information Security Engineering",
-            "degreeLevel": "Master of Science",
-            "graduationYear": "2026",
-            "institution": "Demo Technical University [DEMO ENVIRONMENT]",
-            "gpa": "3.9 / 4.0",
-            "honors": "With Distinction",
-        },
-        "credentialStatus": {
-            "id": "https://issuer.example/status/1#0",
-            "type": "BitstringStatusListEntry",
-            "statusPurpose": "revocation",
-            "statusListIndex": "0",
-            "statusListCredential": "https://issuer.example/status/1",
-        },
-        "proof": {
-            "type": "DataIntegrityProof",
-            "cryptosuite": "eddsa-jcs-2022",
-            "created": "2026-01-15T09:00:00Z",
-            "verificationMethod": f"{DEMO_ISSUER_DID}#key-1",
-            "proofPurpose": "assertionMethod",
-            # Syntactically-valid multibase placeholder (not a live signature)
-            "proofValue": (
-                "z5jKoAFKBMNhEXwWqHEXmpGKMz7XvJxGjh4S9eTJzjvT"
-                "xyMhfLpZCAD6URuEkRcMUvMKPkKxFJNKQZVFANPAcXS"
-            ),
+            "id": wallet.holder_did,
+            "affiliation": "student",
+            "programCode": "SYN-CS-301",
+            "degree": "Bachelor of Science",
+            "graduationYear": now.year + 1,
         },
     }
-
-    database[CREDENTIALS_COLLECTION].insert_one({
-        "_id": DEMO_VC_CREDENTIAL_ID,
-        "credentialId": DEMO_VC_CREDENTIAL_ID,
-        "walletId": DEMO_HOLDER_WALLET_ID,
-        "ownerUserId": DEMO_HOLDER_USER_ID,
-        "issuerDid": DEMO_ISSUER_DID,
-        "holderDid": DEMO_HOLDER_DID,
-        "credentialType": "UniversityAffiliationCredential",
-        "status": "ACTIVE",
-        "statusListId": None,
-        "statusListIndex": None,
-        "raw_credential": raw_vc,
-        "vcId": DEMO_VC_ID,
-        "createdAt": now.isoformat(),
-        "updatedAt": now.isoformat(),
-    })
+    credential_api_service.sign_credential(unsigned_vc)
 
 
-def _insert_credential_offer(database: Any, now: datetime, expires_at: datetime) -> None:
-    database[CREDENTIAL_OFFERS_COLLECTION].insert_one({
-        "_id": DEMO_OFFER_ID,
-        "offerId": DEMO_OFFER_ID,
-        "issuerDid": DEMO_ISSUER_DID,
-        "issuerUserId": DEMO_ISSUER_USER_ID,
-        "credentialType": "UniversityAffiliationCredential",
-        "preAuthorizedCode": "demo-pre-auth-code-local-001",
-        "status": "PENDING",
-        "targetHolderDid": DEMO_HOLDER_DID,
-        "displayName": "MSc Degree — Demo University [DEMO ENVIRONMENT]",
-        "description": (
-            "University affiliation credential for MSc graduation demonstration. "
-            "This is a synthetic fixture for offline development."
-        ),
-        "expiresAt": expires_at.isoformat(),
-        "createdAt": now.isoformat(),
-        "updatedAt": now.isoformat(),
-        "auditMetadata": {"seeded": True, "source": "offline-demo-seeder"},
-    })
-
-
-def _insert_oid4vp_session(database: Any, now: datetime, expires_at: datetime) -> None:
-    dcql_query: dict[str, Any] = {
-        "credentials": [
-            {
-                "id": "q-university-affiliation",
-                "format": "ldp_vc",
-                "meta": {"type_values": [["UniversityAffiliationCredential"]]},
-            }
-        ]
-    }
-    database[VERIFICATION_SESSIONS_COLLECTION].insert_one({
-        "_id": DEMO_SESSION_ID,
-        "sessionId": DEMO_SESSION_ID,
-        "verifierDid": DEMO_VERIFIER_DID,
-        "clientId": DEMO_VERIFIER_NAME,
-        "nonce": "demo-nonce-university-verification-001",
-        "purpose": (
-            "Academic credential verification for employment compliance "
-            "screening [DEMO ENVIRONMENT]"
-        ),
-        "dcqlQuery": dcql_query,
-        "presentationDefinition": {
-            "id": DEMO_SESSION_ID,
-            "input_descriptors": [
-                {
-                    "id": "university-affiliation",
-                    "name": "University Affiliation",
-                    "constraints": {
-                        "fields": [
-                            {"path": ["$.type"], "filter": {"type": "string", "pattern": "UniversityAffiliationCredential"}},
-                        ]
-                    },
-                }
-            ],
-        },
-        "requestedFields": ["familyName", "givenName", "degreeLevel", "institution"],
-        "status": "PENDING",
-        "consentStatus": "PENDING",
-        "responseUri": f"http://127.0.0.1:8001/api/v1/oid4vp/requests/{DEMO_SESSION_ID}/direct-post",
-        "expiresAt": expires_at.isoformat(),
-        "verificationResult": None,
-        "disclosedClaims": None,
-        "rejectionReason": None,
-        "createdAt": now.isoformat(),
-        "updatedAt": now.isoformat(),
-    })
-
-
-def _seed_trust_registry(database: Any, now: datetime, expires_at: datetime) -> None:
+def _seed_trust_registry(
+    database: Any,
+    now: datetime,
+    expires_at: datetime,
+) -> None:
     issuers = [
         {
             "issuerDid": DEMO_ISSUER_DID,
@@ -292,9 +247,7 @@ def _seed_trust_registry(database: Any, now: datetime, expires_at: datetime) -> 
     ]
     for issuer in issuers:
         collection = database[TRUST_REGISTRY_COLLECTION]
-        existing = collection.find_one(
-            {"issuerDid": issuer["issuerDid"]}
-        )
+        existing = collection.find_one({"issuerDid": issuer["issuerDid"]})
         if existing:
             continue
         record_id = str(ObjectId())

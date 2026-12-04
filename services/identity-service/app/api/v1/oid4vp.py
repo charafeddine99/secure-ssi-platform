@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlparse
-from fastapi import APIRouter, Depends, HTTPException, status, Request
+from urllib.parse import parse_qs, urlparse
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
+from pydantic import ValidationError
 
 from app.api.v1.dependencies import (
     get_holder_presentation_service,
@@ -326,20 +330,133 @@ def reject_verification_session(
         detail="This legacy route is disabled. Submit a wallet-bound REJECT decision to /wallet-consent.",
     )
 
+_DIRECT_POST_FORM_KEYS = frozenset({
+    "state",
+    "session_id",
+    "sessionId",
+    "vp_token",
+    "vpToken",
+    "disclosed_claims",
+    "disclosedClaims",
+})
+
+
+async def _parse_direct_post_request(request: Request) -> DirectPostRequest:
+    media_type = (
+        request.headers.get("content-type", "")
+        .split(";", 1)[0]
+        .strip()
+        .lower()
+    )
+    raw_bytes = await request.body()
+
+    if media_type == "application/x-www-form-urlencoded":
+        try:
+            raw_text = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Direct post form body must be valid UTF-8.",
+            ) from exc
+
+        form = parse_qs(raw_text, keep_blank_values=True, strict_parsing=False)
+        unknown_keys = sorted(set(form) - _DIRECT_POST_FORM_KEYS)
+        if unknown_keys:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Unsupported direct post form parameter(s): {', '.join(unknown_keys)}.",
+            )
+        for key, values in form.items():
+            if len(values) != 1:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"Direct post form parameter '{key}' must appear exactly once.",
+                )
+
+        def _first_value(keys: tuple[str, ...]) -> str | None:
+            present = [(k, form[k][0]) for k in keys if k in form]
+            if not present:
+                return None
+            if len({val for _, val in present}) > 1:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"Conflicting direct post form parameters: {', '.join(k for k, _ in present)}.",
+                )
+            return present[0][1]
+
+        session_id = (_first_value(("state", "session_id", "sessionId")) or "").strip()
+        vp_token_raw = _first_value(("vp_token", "vpToken"))
+        disclosed_claims_raw = _first_value(("disclosed_claims", "disclosedClaims"))
+
+        if not session_id or vp_token_raw is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Direct post requires 'state' (or 'session_id') and 'vp_token'.",
+            )
+        try:
+            vp_token = json.loads(vp_token_raw)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Direct post 'vp_token' must be a valid JSON object.",
+            ) from exc
+
+        payload_data: dict[str, Any] = {
+            "sessionId": session_id,
+            "vpToken": vp_token,
+        }
+        if disclosed_claims_raw is not None and disclosed_claims_raw.strip():
+            try:
+                payload_data["disclosedClaims"] = json.loads(disclosed_claims_raw)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Direct post 'disclosed_claims' must be a valid JSON object.",
+                ) from exc
+    elif media_type in {"", "application/json"}:
+        try:
+            parsed = json.loads(raw_bytes.decode("utf-8")) if raw_bytes else {}
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Direct post JSON body is invalid.",
+            ) from exc
+        if not isinstance(parsed, dict):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Direct post body must be a JSON object.",
+            )
+        payload_data = parsed
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Unsupported Content-Type. Use application/x-www-form-urlencoded or application/json.",
+        )
+
+    try:
+        return DirectPostRequest.model_validate(payload_data)
+    except ValidationError as exc:
+        raise RequestValidationError(exc.errors()) from exc
+
+
 @router.post(
     "/response",
     response_model=DirectPostResponse,
     status_code=status.HTTP_200_OK,
     summary="OID4VP Direct Post Submission",
-    description="Holder wallet posts the Verifiable Presentation and disclosed claims to complete verification."
+    description=(
+        "Holder wallet posts the Verifiable Presentation via OpenID4VP 1.0 "
+        "direct_post (application/x-www-form-urlencoded) or JSON to complete verification."
+    ),
 )
-def submit_direct_post(
-    payload: DirectPostRequest,
+async def submit_direct_post(
     request: Request,
     service: Oid4vpService = Depends(get_oid4vp_service),
 ) -> DirectPostResponse:
+    payload = await _parse_direct_post_request(request)
     try:
-        result = service.process_direct_post(
+        result = await run_in_threadpool(
+            service.process_direct_post,
             session_id=payload.session_id,
             vp_token=payload.vp_token,
             disclosed_claims=payload.disclosed_claims,

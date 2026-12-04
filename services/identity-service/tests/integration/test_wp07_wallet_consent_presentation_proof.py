@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+import json
 import time
 from typing import Any
 from unittest.mock import patch
@@ -848,3 +849,63 @@ def test_legacy_reject_consent_and_signer_routes_remain_retired(
     assert status_response.status_code == 200
     assert status_response.json()["status"] == "PENDING"
     assert status_response.json()["consentStatus"] == "PENDING"
+
+
+def test_direct_post_accepts_openid4vp_form_urlencoded_without_auth(
+    client: TestClient,
+) -> None:
+    flow = _flow(client)
+    consent = _consent(client, flow)
+    assert consent.status_code == 200, consent.text
+
+    presentation = _create_wallet_presentation(client, flow)
+    assert presentation.status_code == 200, presentation.text
+    vp_token = presentation.json()["vpToken"]
+
+    response = client.post(
+        "/api/v1/oid4vp/response",
+        data={
+            "state": flow["session"]["sessionId"],
+            "vp_token": json.dumps(vp_token),
+            "disclosed_claims": json.dumps(flow["claims"]),
+        },
+        headers={"Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "PROCESSED"
+    assert body["result"]["finalPolicyResult"] == "ACCEPTED"
+
+    session_status = client.get(
+        f"/api/v1/oid4vp/requests/{flow['session']['sessionId']}",
+        headers=flow["verifier_headers"],
+    )
+    assert session_status.status_code == 200, session_status.text
+    assert session_status.json()["status"] == "VERIFIED"
+    assert session_status.json()["verificationResult"]["finalPolicyResult"] == "ACCEPTED"
+
+
+def test_direct_post_rejects_malformed_form_and_unsupported_content_type(
+    client: TestClient,
+) -> None:
+    bad_unknown = client.post(
+        "/api/v1/oid4vp/response",
+        data={"state": "session_123", "vp_token": "{}", "unexpected": "1"},
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    assert bad_unknown.status_code == 422
+
+    bad_json = client.post(
+        "/api/v1/oid4vp/response",
+        data={"state": "session_123", "vp_token": "{not-json"},
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    assert bad_json.status_code == 422
+
+    unsupported = client.post(
+        "/api/v1/oid4vp/response",
+        content="plain text payload",
+        headers={"Content-Type": "text/plain"},
+    )
+    assert unsupported.status_code == 415

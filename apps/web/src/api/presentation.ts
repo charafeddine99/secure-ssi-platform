@@ -190,16 +190,24 @@ export async function createWalletOid4vpPresentation(payload: {
   return { sessionId: typeof body.sessionId === "string" ? body.sessionId : payload.sessionId, vpToken: body.vpToken as Record<string, unknown> };
 }
 
-/** Submit the prepared VP to the verifier's response endpoint (direct_post). */
+/** Submit the prepared VP to the verifier's response endpoint (OpenID4VP 1.0 direct_post). */
 export async function submitOid4vpDirectPost(payload: {
   sessionId: string;
   vpToken: Record<string, unknown>;
   disclosedClaims: Record<string, unknown>;
 }): Promise<{ status: string; result: VerificationResult | null }> {
+  const form = new URLSearchParams();
+  form.set("state", payload.sessionId);
+  form.set("vp_token", JSON.stringify(payload.vpToken));
+  if (Object.keys(payload.disclosedClaims).length > 0) {
+    form.set("disclosed_claims", JSON.stringify(payload.disclosedClaims));
+  }
   const body = await apiRequest<{ status?: unknown; result?: unknown }>("/api/v1/oid4vp/response", {
-    auth: "optional",
+    auth: "none",
+    credentials: "omit",
+    includeClientHeader: false,
     method: "POST",
-    body: payload,
+    form,
   });
   return {
     status: typeof body?.status === "string" ? body.status : "UNKNOWN",
