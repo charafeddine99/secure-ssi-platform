@@ -152,6 +152,14 @@ export const AppShell: React.FC = () => {
   const commands: Command[] = [
     ...items.map((item) => ({ id: `nav-${item.to}`, label: item.label, group: "Go to", icon: ICONS[item.icon], to: item.to })),
     {
+      id: "public-overview",
+      label: "Platform overview",
+      group: "Go to",
+      icon: ICONS.home,
+      to: "/",
+      keywords: "home landing overview",
+    },
+    {
       id: "sign-out",
       label: "Sign out",
       group: "Actions",
@@ -177,7 +185,7 @@ export const AppShell: React.FC = () => {
             <span className="navbar-toggler-icon" />
           </button>
           <div className="navbar-brand navbar-brand-autodark">
-            <BrandMark inverse={appearance.mode === "dark"} to={items[0]?.to ?? "/"} />
+            <BrandMark inverse={appearance.mode === "dark"} to="/" />
           </div>
           <div className="navbar-nav flex-row align-items-center gap-1 d-lg-none">
             <VideoToggle className="btn-ghost-secondary" />
