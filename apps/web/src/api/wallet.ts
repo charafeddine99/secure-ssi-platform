@@ -144,6 +144,63 @@ export async function fetchWalletCredentials(walletId: string): Promise<WalletCr
     .filter((item): item is WalletCredential => item !== null);
 }
 
+export interface WalletActivityEvent {
+  eventId: string;
+  eventType: string;
+  subjectId: string;
+  correlationId: string;
+  createdAt: string;
+}
+
+export interface WalletActivityList {
+  walletId: string;
+  items: WalletActivityEvent[];
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+}
+
+/** Owner-scoped, privacy-minimized wallet activity feed; errors throw, never return []. */
+export async function fetchWalletActivity(
+  walletId: string,
+  options: { limit?: number; offset?: number; signal?: AbortSignal } = {},
+): Promise<WalletActivityList> {
+  const limit = options.limit ?? 25;
+  const offset = options.offset ?? 0;
+  const body = await apiRequest<{
+    walletId?: unknown;
+    items?: unknown;
+    limit?: unknown;
+    offset?: unknown;
+    hasMore?: unknown;
+  }>(
+    `/api/v1/identity/wallets/${encodeURIComponent(walletId)}/activity?limit=${encodeURIComponent(String(limit))}&offset=${encodeURIComponent(String(offset))}`,
+    { signal: options.signal },
+  );
+  assertShape(typeof body?.walletId === "string" && Array.isArray(body.items), "wallet activity");
+  const items = (body.items as unknown[]).map((entry) => {
+    const raw = (entry ?? {}) as Record<string, unknown>;
+    assertShape(
+      typeof raw.eventId === "string" && typeof raw.eventType === "string" && typeof raw.subjectId === "string",
+      "wallet activity event",
+    );
+    return {
+      eventId: raw.eventId as string,
+      eventType: raw.eventType as string,
+      subjectId: raw.subjectId as string,
+      correlationId: typeof raw.correlationId === "string" ? raw.correlationId : "",
+      createdAt: typeof raw.createdAt === "string" ? raw.createdAt : "",
+    };
+  });
+  return {
+    walletId: body.walletId as string,
+    items,
+    limit: typeof body.limit === "number" ? body.limit : limit,
+    offset: typeof body.offset === "number" ? body.offset : offset,
+    hasMore: body.hasMore === true,
+  };
+}
+
 /**
  * Existing contract (tests/verifyPresentation_fail_closed): credential
  * inventory for a wallet; the first two legacy parameters are ignored and a

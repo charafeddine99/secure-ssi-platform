@@ -102,6 +102,32 @@ export async function getOid4vpSession(sessionId: string, signal?: AbortSignal):
   return parseSession(await apiRequest<unknown>(`/api/v1/oid4vp/requests/${encodeURIComponent(sessionId)}`, { signal }));
 }
 
+export interface Oid4vpSessionList {
+  items: Oid4vpSession[];
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+}
+
+/** Owner-scoped list of the authenticated verifier's presentation requests. */
+export async function listOid4vpSessions(
+  options: { limit?: number; offset?: number; signal?: AbortSignal } = {},
+): Promise<Oid4vpSessionList> {
+  const limit = options.limit ?? 25;
+  const offset = options.offset ?? 0;
+  const body = await apiRequest<{ items?: unknown; limit?: unknown; offset?: unknown; hasMore?: unknown }>(
+    `/api/v1/oid4vp/requests?limit=${encodeURIComponent(String(limit))}&offset=${encodeURIComponent(String(offset))}`,
+    { signal: options.signal },
+  );
+  assertShape(Array.isArray(body?.items), "verification history");
+  return {
+    items: (body.items as unknown[]).map(parseSession),
+    limit: typeof body.limit === "number" ? body.limit : limit,
+    offset: typeof body.offset === "number" ? body.offset : offset,
+    hasMore: body.hasMore === true,
+  };
+}
+
 export async function getOid4vpHolderRequest(sessionId: string): Promise<Oid4vpHolderRequest> {
   const session = parseSession(
     await apiRequest<unknown>(`/api/v1/oid4vp/requests/${encodeURIComponent(sessionId)}/holder-request`),

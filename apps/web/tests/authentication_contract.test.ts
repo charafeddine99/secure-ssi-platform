@@ -6,6 +6,7 @@ import {
   resolveBackendSession,
   revokeBackendToken
 } from "../src/context/AuthContext.ts";
+import { clearSessionMarker, hasSessionMarker, markSession } from "../src/lib/tokenStore.ts";
 
 const originalFetch = globalThis.fetch;
 let checks = 0;
@@ -113,6 +114,33 @@ try {
   await revokeBackendToken("active-token");
   check(calls.length === 1 && calls[0].init.method === "POST", "logout revokes the active backend token");
   check(new Headers(calls[0].init.headers).get("Authorization") === "Bearer active-token", "token revocation targets the signed-in bearer session");
+
+  const previousLocalStorage = globalThis.localStorage;
+  const previousSessionStorage = globalThis.sessionStorage;
+  const localMap = new Map<string, string>([["ssi_session_active", "1"]]);
+  const sessionMap = new Map<string, string>();
+  const makeStorage = (map: Map<string, string>): Storage => ({
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => { map.set(key, value); },
+    removeItem: (key: string) => { map.delete(key); },
+    clear: () => { map.clear(); },
+    key: (index: number) => Array.from(map.keys())[index] ?? null,
+    get length() { return map.size; },
+  });
+  globalThis.localStorage = makeStorage(localMap);
+  globalThis.sessionStorage = makeStorage(sessionMap);
+  try {
+    check(!hasSessionMarker(), "a fresh browser tab starts signed out even if an old localStorage marker existed");
+    check(!localMap.has("ssi_session_active"), "stale persistent localStorage session markers are purged");
+    markSession();
+    check(hasSessionMarker() && sessionMap.get("ssi_session_active") === "1", "signing in stores the marker in tab-scoped sessionStorage");
+    check(!localMap.has("ssi_session_active"), "signing in does not persist the session marker into localStorage");
+    clearSessionMarker();
+    check(!hasSessionMarker() && !sessionMap.has("ssi_session_active"), "signing out clears the tab session marker");
+  } finally {
+    globalThis.localStorage = previousLocalStorage;
+    globalThis.sessionStorage = previousSessionStorage;
+  }
 } finally {
   globalThis.fetch = originalFetch;
 }
