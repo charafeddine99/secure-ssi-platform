@@ -6,7 +6,7 @@ lets the identity service's preflight check it.
 | File | Purpose |
 |---|---|
 | `production.env.example` | Every setting production needs. Secrets and the domain are placeholders; fill a copy **outside** the repository from the owner's secret store. The preflight refuses the template as it is. |
-| `docker-compose.production.yml` | Overlay for the root `docker-compose.yml`: no host ports for internal services, memory limits, a web health check. |
+| `docker-compose.production.yml` | Overlay for the root `docker-compose.yml`: no host ports for internal services, memory limits, a web health check; `config` fails while a MongoDB or Redis password is unset. |
 
 ## Check a deployment before starting it
 
@@ -25,11 +25,30 @@ with `--confirm <item>`; they are shown as confirmed by the operator, not as mea
 
 `compose.json` contains resolved secrets: write it to a private temporary location and delete it afterwards.
 
+## Database and Redis passwords
+
+- The overlay makes `docker compose config` fail while `MONGO_INITDB_ROOT_PASSWORD`, `MONGO_APP_PASSWORD`,
+  `MONGO_RECOVERY_PASSWORD`, `MONGO_INTEL_PASSWORD` or `REDIS_PASSWORD` is unset, so docker-compose's development
+  defaults (`change-me-*`) never reach production. In a production-like environment identity-service and
+  recovery-service also refuse to start with no MongoDB password or a default / placeholder one, and the gateway
+  refuses a `GATEWAY_REDIS_URL` without a password.
+- MongoDB creates its users only when the data directory is empty. Changing a password in the environment of an
+  existing deployment does **not** change the stored user and does not touch any data (checked on a throwaway
+  MongoDB 7: every document kept, the new environment password refused, the old one still valid). Rotate a
+  password in place, then update the secret store and restart the service that uses it:
+
+  ```
+  docker compose exec mongodb mongosh -u <root user> -p --authenticationDatabase admin \
+    --eval 'db.getSiblingDB("secure_identity").changeUserPassword("identity_app", passwordPrompt())'
+  ```
+
+  Never remove or recreate the `mongodb_data` volume to "reset" credentials.
+
 ## Still owner decisions
 
 - Public HTTPS domain, certificate and the TLS-terminating reverse proxy (`GATEWAY_TRUSTED_PROXY_HOST`).
 - A real KMS/HSM behind `IDENTITY_KMS_REMOTE_BASE_URL`; the development key provider is refused in production.
 - SMTP provider and a verified sender domain.
 - MongoDB TLS certificates, off-site backups and point-in-time recovery.
-- Image digests for `mongo` and `redis`, and a non-root web image (nginx currently starts as root).
+- Image digests for `mongo` and `redis` (the web image runs nginx as an unprivileged user since F-04).
 - Review of legacy issuer/verifier accounts before production mode enforces organization authorization.
