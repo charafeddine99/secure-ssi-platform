@@ -26,6 +26,10 @@ from app.infrastructure.key_management.generic_remote_kms import (
     NoProviderAuthentication,
     UrllibKmsHttpTransport,
 )
+from app.infrastructure.key_management.organization_issuer_keys import (
+    RoutingIssuerKeyProvider,
+    load_organization_issuer_keys,
+)
 from app.infrastructure.key_management.remote_issuer_key_provider import (
     RemoteKmsIssuerKeyProvider,
     public_key_from_multibase,
@@ -77,6 +81,10 @@ def build_signing_trust(
             LocalIssuerKeyProvider,
         )
 
+        if settings.organization_keys_file:
+            raise PersistenceConfigurationError(
+                "Organization issuer keys need the remote KMS; the development provider never serves them."
+            )
         local = LocalIssuerKeyProvider()
         return SigningTrust(local, local, uses_development_keys=True)
     if not key_settings.remote_base_url:
@@ -115,7 +123,37 @@ def build_signing_trust(
     )
     credential.trust_peer(status)
     status.trust_peer(credential)
-    return SigningTrust(credential, status, uses_development_keys=False)
+    organizations = load_organization_issuer_keys(
+        settings.organization_keys_file, platform_issuer_did=settings.issuer_did
+    )
+    if not organizations:
+        return SigningTrust(credential, status, uses_development_keys=False)
+    org_credential: dict[str, Any] = {}
+    org_status: dict[str, Any] = {}
+    for keys in organizations:
+        own_credential = RemoteKmsIssuerKeyProvider(
+            kms=build_remote_adapter(key_settings, token_environment_variable=keys.credential_auth_token_env,
+                                     client_purpose="issuer-credential-signing"),
+            purpose="issuer-credential-signing", issuer_did=keys.issuer_did,
+            key_reference=keys.credential_key_reference,
+            verification_method=keys.credential_verification_method,
+        )
+        own_status = RemoteKmsIssuerKeyProvider(
+            kms=build_remote_adapter(key_settings, token_environment_variable=keys.status_auth_token_env,
+                                     client_purpose="status-list-signing"),
+            purpose="status-list-signing", issuer_did=keys.issuer_did,
+            key_reference=keys.status_key_reference,
+            verification_method=keys.status_verification_method,
+        )
+        own_credential.trust_peer(own_status)
+        own_status.trust_peer(own_credential)
+        org_credential[keys.issuer_did] = own_credential
+        org_status[keys.issuer_did] = own_status
+    return SigningTrust(
+        RoutingIssuerKeyProvider(credential, org_credential),
+        RoutingIssuerKeyProvider(status, org_status),
+        uses_development_keys=False,
+    )
 
 
 class DisabledLegacyHolderKeys:

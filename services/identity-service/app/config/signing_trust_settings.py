@@ -35,6 +35,8 @@ class SigningTrustSettings:
     issuer_auth_token_env: str | None = None
     status_auth_token_env: str | None = None
     historical_keys: tuple[HistoricalVerificationKey, ...] = ()
+    # TASK 27: JSON file of organization issuer key references (organization_issuer_keys.py).
+    organization_keys_file: str | None = None
 
     def __post_init__(self) -> None:
         if self.provider not in {
@@ -140,6 +142,9 @@ def load_signing_trust_settings(
         ),
         historical_keys=_historical(
             values.get("IDENTITY_ISSUER_HISTORICAL_KEYS_JSON", "")
+        ),
+        organization_keys_file=_optional(
+            values.get("IDENTITY_ORGANIZATION_ISSUER_KEYS_FILE")
         ),
     )
 

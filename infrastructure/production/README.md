@@ -6,6 +6,7 @@ lets the identity service's preflight check it.
 | File | Purpose |
 |---|---|
 | `production.env.example` | Every setting production needs. Secrets and the domain are placeholders; fill a copy **outside** the repository from the owner's secret store. The preflight refuses the template as it is. |
+| `RUNBOOK.md` | Order of work for deployment, rollback, key rotation and restore drills; owner steps marked. |
 | `docker-compose.production.yml` | Overlay for the root `docker-compose.yml`: no host ports for internal services, memory limits, a web health check; `config` fails while a MongoDB or Redis password is unset. |
 
 ## Check a deployment before starting it
