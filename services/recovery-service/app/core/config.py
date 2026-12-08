@@ -171,13 +171,16 @@ def load_settings(environ: Mapping[str, str] | None = None) -> RecoverySettings:
             envelope_key = base64.b64decode(envelope_text, validate=True)
         except ValueError as error:
             raise RecoveryConfigurationError("Recovery envelope key is not base64.") from error
+    mongo_uri = values.get(
+        "RECOVERY_MONGO_URI",
+        "mongodb://recovery_app:change-me-recovery@mongodb:27017/secure_recovery?authSource=secure_recovery",
+    )
+    if production and _bool(values.get("RECOVERY_MONGO_ENABLED", "false")):
+        _require_real_mongo_password(mongo_uri)
     return RecoverySettings(
         environment=environment,
         mongo_enabled=_bool(values.get("RECOVERY_MONGO_ENABLED", "false")),
-        mongo_uri=values.get(
-            "RECOVERY_MONGO_URI",
-            "mongodb://recovery_app:change-me-recovery@mongodb:27017/secure_recovery?authSource=secure_recovery",
-        ),
+        mongo_uri=mongo_uri,
         mongo_database=values.get("RECOVERY_MONGO_DATABASE", "secure_recovery"),
         mongo_timeout_ms=_int(values.get("RECOVERY_MONGO_TIMEOUT_MS", "3000")),
         jwt_issuer=values.get("RECOVERY_AUTH_JWT_ISSUER", "secure-ssi-identity-service"),
@@ -301,3 +304,25 @@ def _float(value: str) -> float:
     if result <= 0:
         raise RecoveryConfigurationError("Float recovery setting must be positive.")
     return result
+
+
+# docker-compose's fallback passwords ("change-me-recovery", ...) and other well-known stand-ins.
+_PLACEHOLDER_PASSWORD_MARKERS = (
+    "change-me", "changeme", "placeholder", "not-for-production", "local-dev", "replace-me", "example",
+)
+
+
+def _require_real_mongo_password(uri: str) -> None:
+    """Production never connects with no password or a known placeholder one (message names no value)."""
+    from urllib.parse import unquote, urlsplit
+
+    try:
+        password = unquote(urlsplit(uri).password or "")
+    except ValueError:
+        password = ""
+    lowered = password.casefold()
+    if not password or any(marker in lowered for marker in _PLACEHOLDER_PASSWORD_MARKERS):
+        raise RecoveryConfigurationError(
+            "RECOVERY_MONGO_URI needs real credentials in production "
+            "(no password or a docker-compose default / placeholder password)."
+        )
