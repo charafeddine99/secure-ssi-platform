@@ -50,7 +50,10 @@ class CredentialValidationChecksResponse(ApiModel):
     type_valid: bool
     issuer_valid: bool
     subject_valid: bool
-    proof_valid: bool
+    # SEC-07: validation never evaluates the signature, so this is always null (never true).
+    # proofStructureValid: null without a proof, else whether its structure is acceptable.
+    proof_structure_valid: bool | None
+    proof_valid: None = None
 
 
 class CredentialValidationResponse(ApiModel):
