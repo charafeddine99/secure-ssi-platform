@@ -414,22 +414,10 @@ class StepUpService:
             raise StepUpRequiredError("Authenticator data changed. Try again.")
 
     def _seal(self, user_id: str, secret: str) -> str:
-        nonce = secrets.token_bytes(12)
-        sealed = AESGCM(self._settings.factor_key).encrypt(
-            nonce, secret.encode(), user_id.encode()
-        )
-        return (nonce + sealed).hex()
+        return FactorCipher(self._settings).seal(user_id, secret)
 
     def _open(self, user_id: str, value: str) -> str:
-        raw = bytes.fromhex(value)
-        try:
-            return AESGCM(self._settings.factor_key).decrypt(
-                raw[:12], raw[12:], user_id.encode()
-            ).decode()
-        except InvalidTag as error:
-            raise PersistenceUnavailableError(
-                "Authenticator data cannot be read."
-            ) from error
+        return FactorCipher(self._settings).open(user_id, value)
 
     def _now(self) -> datetime:
         return self._clock().astimezone(UTC)
@@ -437,3 +425,51 @@ class StepUpService:
 
 def _aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+class FactorCipher:
+    """AES-256-GCM sealing of TOTP secrets, bound to the user id, with key versions (TASK 28).
+
+    Sealed values look like ``k<id>:<hex nonce+ciphertext>``. Values from before key versioning have no prefix
+    (hex never starts with ``k``); they are opened with the current key, then with each previous key.
+    """
+
+    def __init__(self, settings: StepUpSettings) -> None:
+        self._current_id = settings.factor_key_id
+        self._keys = {settings.factor_key_id: settings.factor_key, **dict(settings.previous_factor_keys)}
+
+    @property
+    def current_key_id(self) -> str:
+        return self._current_id
+
+    @staticmethod
+    def key_id_of(value: str) -> str | None:
+        """The key id a sealed value names, or None for a value from before versioning."""
+        if value.startswith("k") and ":" in value:
+            return value[1:value.index(":")]
+        return None
+
+    def seal(self, user_id: str, secret: str) -> str:
+        nonce = secrets.token_bytes(12)
+        sealed = AESGCM(self._keys[self._current_id]).encrypt(nonce, secret.encode(), user_id.encode())
+        return f"k{self._current_id}:" + (nonce + sealed).hex()
+
+    def open(self, user_id: str, value: str) -> str:
+        key_id = self.key_id_of(value)
+        if key_id is not None:
+            key = self._keys.get(key_id)
+            candidates = [key] if key is not None else []
+            payload = value[value.index(":") + 1:]
+        else:
+            candidates = list(self._keys.values())
+            payload = value
+        try:
+            raw = bytes.fromhex(payload)
+        except ValueError as error:
+            raise PersistenceUnavailableError("Authenticator data cannot be read.") from error
+        for key in candidates:
+            try:
+                return AESGCM(key).decrypt(raw[:12], raw[12:], user_id.encode()).decode()
+            except InvalidTag:
+                continue
+        raise PersistenceUnavailableError("Authenticator data cannot be read.")
