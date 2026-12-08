@@ -25,7 +25,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from pymongo.errors import PyMongoError
+from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from app.config.email_settings import EMAIL_ADDRESS
 from app.config.password_reset_settings import PasswordResetSettings
@@ -190,23 +190,38 @@ class PasswordResetService:
         return updated
 
     def _count_request(self, key: str) -> None:
+        """Count one request for this address, atomically (SEC-05).
+
+        Every step is a single conditional write, so parallel requests cannot all read the same
+        count and pass: (1) $inc inside the current window while count < limit; (2) otherwise start
+        a new window, but only over an expired one; (3) or create the first window (unique _id).
+        A request that loses the race for (2) or (3) tries (1) once more.
+        """
         now = self._now()
+        window_floor = now - _WINDOW
+        fresh = {"count": 1, "windowStart": now, "expiresAt": now + _WINDOW + timedelta(days=1)}
         try:
+            for _ in range(2):
+                if self._requests.find_one_and_update(
+                    {"_id": key, "windowStart": {"$gt": window_floor},
+                     "count": {"$lt": self._settings.max_requests_per_hour}},
+                    {"$inc": {"count": 1}},
+                ) is not None:
+                    return
+                if self._requests.find_one_and_update(
+                    {"_id": key, "windowStart": {"$lte": window_floor}}, {"$set": fresh},
+                ) is not None:
+                    return
+                try:
+                    self._requests.insert_one({"_id": key, **fresh})
+                    return
+                except DuplicateKeyError:
+                    continue  # another request created the window first: count against it
             record = self._requests.find_one({"_id": key}) or {}
-            start = record.get("windowStart")
-            count = int(record.get("count", 0))
-            if start is None or now - _aware(start) >= _WINDOW:
-                start, count = now, 0
-            start = _aware(start)
-            if count >= self._settings.max_requests_per_hour:
-                raise PasswordResetRateLimitedError(retry_after=int((start + _WINDOW - now).total_seconds()))
-            self._requests.update_one(
-                {"_id": key},
-                {"$set": {"count": count + 1, "windowStart": start, "expiresAt": start + _WINDOW + timedelta(days=1)}},
-                upsert=True,
-            )
         except PyMongoError as error:
             raise PersistenceUnavailableError("Password reset is unavailable.") from error
+        start = _aware(record.get("windowStart") or now)
+        raise PasswordResetRateLimitedError(retry_after=max(1, int((start + _WINDOW - now).total_seconds())))
 
     def _now(self) -> datetime:
         return self._clock().astimezone(UTC)

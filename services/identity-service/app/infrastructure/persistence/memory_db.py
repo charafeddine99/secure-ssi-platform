@@ -90,21 +90,23 @@ class MemoryCollection:
         self._lock = threading.Lock()
 
     def insert_one(self, document: dict[str, Any]) -> object:
-        for existing in self.documents:
-            if existing.get("_id") == document.get("_id"):
-                raise DuplicateKeyError("duplicate _id")
-            for field in self.unique_fields:
-                val = _get_path(document, field)
-                if val is not None and _get_path(existing, field) == val:
-                    raise DuplicateKeyError(f"duplicate {field}")
-            for fields in self.unique_compounds:
-                doc_vals = tuple(_get_path(document, f) for f in fields)
-                if any(v is None for v in doc_vals):
-                    continue
-                if all(_get_path(existing, f) == v for f, v in zip(fields, doc_vals)):
-                    raise DuplicateKeyError(f"duplicate compound {fields}")
-        self.documents.append(deepcopy(document))
-        return object()
+        # Atomic like MongoDB unique indexes: check and append under one lock.
+        with self._lock:
+            for existing in self.documents:
+                if existing.get("_id") == document.get("_id"):
+                    raise DuplicateKeyError("duplicate _id")
+                for field in self.unique_fields:
+                    val = _get_path(document, field)
+                    if val is not None and _get_path(existing, field) == val:
+                        raise DuplicateKeyError(f"duplicate {field}")
+                for fields in self.unique_compounds:
+                    doc_vals = tuple(_get_path(document, f) for f in fields)
+                    if any(v is None for v in doc_vals):
+                        continue
+                    if all(_get_path(existing, f) == v for f, v in zip(fields, doc_vals)):
+                        raise DuplicateKeyError(f"duplicate compound {fields}")
+            self.documents.append(deepcopy(document))
+            return object()
 
     def find_one(self, filters: dict[str, Any]) -> dict[str, Any] | None:
         for document in self.documents:
