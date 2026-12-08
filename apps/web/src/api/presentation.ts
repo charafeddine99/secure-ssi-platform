@@ -291,3 +291,8 @@ export async function verifyPresentation(payload: Record<string, unknown>): Prom
 }
 
 export { ApiError };
+
+/** TASK 25: the verifier that owns a request ends it, so a QR shown earlier leads nowhere. */
+export async function cancelOid4vpSession(sessionId: string): Promise<void> {
+  await apiRequest<unknown>(`/api/v1/oid4vp/requests/${encodeURIComponent(sessionId)}/cancel`, { method: "POST" });
+}

@@ -1,6 +1,6 @@
 import React from "react";
 import { IconRefresh } from "@tabler/icons-react";
-import { createOid4vpSession, getOid4vpSession, type Oid4vpSession } from "../../api/presentation.ts";
+import { cancelOid4vpSession, createOid4vpSession, getOid4vpSession, type Oid4vpSession } from "../../api/presentation.ts";
 import { Page } from "../../components/ui/PageHeader.tsx";
 import { Card, DataGrid, Table } from "../../components/ui/Card.tsx";
 import { Button } from "../../components/ui/Button.tsx";
@@ -128,6 +128,7 @@ export const CreateRequestPage: React.FC = () => {
                 footer={(
                   <div className="btn-list">
                     <Button variant="secondary" size="sm" onClick={() => poll(session)} icon={<IconRefresh aria-hidden="true" />}>Refresh</Button>
+                    {session.status === "PENDING" && <Button variant="ghost" size="sm" onClick={() => { void cancelOid4vpSession(session.sessionId).then(() => poll(session), (e: unknown) => setPollError(describeError(e))); }}>Cancel request</Button>}
                     <Button variant="ghost" size="sm" onClick={() => { setSession(null); setPollError(null); }}>New request</Button>
                   </div>
                 )}

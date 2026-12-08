@@ -40,3 +40,10 @@ assert.ok(api.includes("/trust-registry/organizations"), "the web calls it throu
 const card = readFileSync(new URL("../src/components/ssi/GovernanceRegistryCard.tsx", import.meta.url), "utf8");
 assert.ok(!/entityEvidence\b|representativeEvidence\b|reviewerId/.test(card), "no evidence notes or reviewer ids on the page");
 console.log("governance registry contract: 3 checks passed");
+
+// TASK 25: the verifier can cancel its own QR request.
+const oid4vp = readFileSync(new URL("../../../services/identity-service/app/api/v1/oid4vp.py", import.meta.url), "utf8");
+assert.ok(oid4vp.includes('"/requests/{session_id}/cancel"'), "the cancel route exists");
+const createPage = readFileSync(new URL("../src/pages/verifier/CreateRequestPage.tsx", import.meta.url), "utf8");
+assert.ok(createPage.includes("cancelOid4vpSession(session.sessionId)"), "the request page offers cancel");
+console.log("qr cancel contract: 2 checks passed");
