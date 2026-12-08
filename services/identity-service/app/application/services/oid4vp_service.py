@@ -353,6 +353,13 @@ class Oid4vpService:
         effective_action = action or decision
         dec_action = ConsentAction(effective_action) if isinstance(effective_action, str) else effective_action
 
+        # TASK 25: the first wallet that answers a request owns it. Another wallet (someone who saw or was sent
+        # the QR) can neither replace that answer nor cancel the request. The same wallet may still change its
+        # mind before presenting. This binds the request to one holder; it does not measure physical proximity.
+        bound = session.consent_decision
+        if bound is not None and bound.holder_did != holder_did:
+            raise SessionAlreadyConsumedError("This request is already being answered by another wallet.")
+
         # Session / Transaction Binding Invariant Check
         if verifier_did and verifier_did != session.verifier_did:
             raise ValueError(f"Verifier DID mismatch: consent for {verifier_did}, session for {session.verifier_did}")

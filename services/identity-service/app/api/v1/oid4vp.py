@@ -447,6 +447,29 @@ def evaluate_session_dcql(
     )
 
 @router.post(
+    "/requests/{session_id}/cancel",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Cancel a verification request (verifier)",
+    description="The verifier that owns the request ends it; a QR shown earlier then leads nowhere.",
+)
+def cancel_verification_session(
+    session_id: str,
+    scope: VerifierScope = Depends(verifier_scope(Permission.PRESENTATIONS_VERIFY)),
+    service: Oid4vpService = Depends(get_oid4vp_service),
+) -> Response:
+    try:
+        service.get_session_for_owner(session_id, owner_user_id=scope.owner_id)
+        service.reject_session(session_id, reason="Cancelled by the verifier", actor_id=scope.principal.id)
+    except SessionNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+    except SessionExpiredError as e:
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail=str(e)) from e
+    except SessionAlreadyConsumedError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
     "/requests/{session_id}/reject",
     response_model=None,
     status_code=status.HTTP_410_GONE,
