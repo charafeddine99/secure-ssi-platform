@@ -19,6 +19,7 @@ import {
   type OrgRole,
 } from "../api/organizations.ts";
 import { Page } from "../components/ui/PageHeader.tsx";
+import { OrganizationAuditPanel } from "../components/ssi/OrganizationAuditPanel.tsx";
 import { Card } from "../components/ui/Card.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { Checkbox, SelectField, TextAreaField, TextField } from "../components/ui/Field.tsx";
@@ -148,6 +149,8 @@ const ApplicationCard: React.FC<{ onSubmitted: () => void }> = ({ onSubmitted })
 
 const OrganizationWorkspace: React.FC<{ organization: Organization; membership: Membership; onChanged: () => void }> = ({ organization, membership, onChanged }) => {
   const isAdmin = membership.roles.includes("ORG_ADMIN");
+  // Convenience only: the server checks audit:read for this membership on every audit request.
+  const canAudit = isAdmin || membership.roles.includes("ORG_AUDITOR");
   const orgId = organization.organizationId;
   const members = useAsync(() => listMembers(orgId), [orgId]);
   const capabilities = useAsync(() => listCapabilities(orgId), [orgId]);
@@ -231,6 +234,7 @@ const OrganizationWorkspace: React.FC<{ organization: Organization; membership: 
           <Button type="submit" size="sm" variant="secondary" disabled={!cap.credentialTypes.trim() || cap.purpose.trim().length < 2}>Request capability</Button>
         </form>
       )}
+      {canAudit && <OrganizationAuditPanel organizationId={orgId} />}
     </Card>
   );
 };

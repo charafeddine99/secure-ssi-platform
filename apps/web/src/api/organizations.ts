@@ -124,3 +124,66 @@ export const decideOrganization = (orgId: string, decision: { decision: string; 
 
 export const decideCapability = (capabilityId: string, decision: string, note: string, token: string | null) =>
   apiRequest<Capability>(`${BASE}/trust-review/capabilities/${encodeURIComponent(capabilityId)}/decision`, { method: "POST", body: { decision, note }, headers: stepUpHeaders(token) });
+
+/** P-03: one organization's own audit trail. Read-only; the server checks the membership on every call. */
+export const ORGANIZATION_AUDIT_EVENT_TYPES = [
+  "ORGANIZATION_APPLIED", "ORGANIZATION_DECIDED", "MEMBERSHIP_INVITED", "MEMBERSHIP_JOINED",
+  "MEMBERSHIP_CHANGED", "CAPABILITY_REQUESTED", "CAPABILITY_DECIDED",
+] as const;
+export type OrganizationAuditEventType = typeof ORGANIZATION_AUDIT_EVENT_TYPES[number];
+
+export interface OrganizationAuditActor {
+  kind: "MEMBER" | "FORMER_MEMBER" | "PLATFORM" | "UNKNOWN";
+  reference: string | null;
+  roles: string[];
+}
+
+export interface OrganizationAuditEntry {
+  eventId: string;
+  eventType: OrganizationAuditEventType;
+  createdAt: string;
+  actor: OrganizationAuditActor;
+  subject: OrganizationAuditActor | null;
+  details: Record<string, string>;
+}
+
+export interface OrganizationAuditPage {
+  items: OrganizationAuditEntry[];
+  page: number;
+  pageSize: number;
+  hasMore: boolean;
+}
+
+export interface OrganizationAuditFilter {
+  eventType?: OrganizationAuditEventType | "";
+  /** Inclusive start day, YYYY-MM-DD (UTC). */
+  fromDay?: string;
+  /** Inclusive end day, YYYY-MM-DD (UTC). */
+  toDay?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Builds the query; whole days in UTC, the end day included (the server's "to" is exclusive). */
+export function organizationAuditQuery(filter: OrganizationAuditFilter): string {
+  const query = new URLSearchParams();
+  if (filter.eventType) query.set("eventType", filter.eventType);
+  if (filter.fromDay && DAY.test(filter.fromDay)) query.set("from", `${filter.fromDay}T00:00:00Z`);
+  if (filter.toDay && DAY.test(filter.toDay)) {
+    const end = new Date(`${filter.toDay}T00:00:00Z`);
+    end.setUTCDate(end.getUTCDate() + 1);
+    query.set("to", end.toISOString().replace(".000Z", "Z"));
+  }
+  query.set("page", String(filter.page ?? 1));
+  query.set("pageSize", String(filter.pageSize ?? 25));
+  return query.toString();
+}
+
+export async function listOrganizationAudit(orgId: string, filter: OrganizationAuditFilter = {}): Promise<OrganizationAuditPage> {
+  const body = await apiRequest<OrganizationAuditPage>(
+    `${BASE}/organizations/${encodeURIComponent(orgId)}/audit?${organizationAuditQuery(filter)}`);
+  assertShape(Array.isArray(body?.items) && typeof body?.hasMore === "boolean", "organization audit page");
+  return body;
+}
