@@ -987,6 +987,11 @@ def get_signing_trust():
     return _SIGNING_TRUST
 
 
+def get_issuer_signing_check() -> Callable[[str], bool]:
+    """Yes/no: does the configured credential key provider serve this issuer DID (TASK 17). No key material."""
+    return _KEY_PROVIDER.supports_issuer
+
+
 def get_key_providers() -> dict[str, ExternalKeyProvider]:
     return _KEY_PROVIDERS
 

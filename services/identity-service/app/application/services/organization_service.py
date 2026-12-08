@@ -68,6 +68,9 @@ _INDEXES = {
 _indexes_ready = False
 
 Recorder = Callable[[str, str, str, dict[str, str]], None]
+#: Answers only "does the platform's key management serve a signing key for this DID?". It never returns or
+#: moves key material; the private key stays in the KMS / key provider (TASK 17).
+SigningCheck = Callable[[str], bool]
 
 
 def _digest(code: str) -> str:
@@ -108,8 +111,11 @@ def validate_redirect_uris(values: list[str], *, production: bool) -> list[str]:
 
 class OrganizationService:
     def __init__(self, database: Any, *, clock: Callable[[], datetime], record: Recorder,
-                 production: bool = False) -> None:
+                 production: bool = False, signing_check: SigningCheck | None = None,
+                 supported_credential_types: frozenset[str] | None = None) -> None:
         self._db = database
+        self._signing_check = signing_check
+        self._supported_types = supported_credential_types
         self._clock = clock
         self._record = record
         self._production = production
@@ -463,6 +469,48 @@ class OrganizationService:
                      {"organizationId": capability["organizationId"], "capability": capability["type"],
                       "decision": decision})
         return {**capability, "status": new_status}
+
+    def issuer_readiness(self, capability: dict[str, Any]) -> dict[str, Any]:
+        """Technical readiness of an issuer capability, kept apart from the legal decision (TASK 17).
+
+        Legal: the organization and the capability were approved by trust review. Technical: the did:web
+        identifier, a signing key for it in the platform's key management, credential profiles the issuer
+        metadata publishes, and a status list. The capability issues only when every check passes; a check
+        that cannot be answered counts as not passed.
+        """
+        details = capability.get("details") or {}
+        organization = self._db[ORGANIZATIONS].find_one({"_id": capability["organizationId"]}) or {}
+        did = details.get("issuerDid")
+        has_did = isinstance(did, str) and did.startswith("did:web:") and len(did) > len("did:web:")
+        if not has_did:
+            signing = (False, "Give the organization's did:web identifier first.")
+        elif self._signing_check is None:
+            signing = (False, "Key management was not asked; treated as not configured.")
+        else:
+            served = bool(self._signing_check(did))
+            signing = (served, "The platform's key management serves a signing key for this identifier." if served
+                       else "No signing key for this identifier in the platform's key management yet (owner step).")
+        types = details.get("credentialTypes") or []
+        unknown = sorted(t for t in types if self._supported_types is not None and t not in self._supported_types)
+        if self._supported_types is None:
+            profiles = (False, "The published issuer metadata was not checked.")
+        elif unknown:
+            profiles = (False, "Not in the published issuer metadata: " + ", ".join(unknown) + ".")
+        else:
+            profiles = (bool(types), "Every requested type is a published credential profile.")
+        checks = [
+            {"check": "LEGAL_APPROVAL", "kind": "LEGAL",
+             "passed": organization.get("status") == OrganizationStatus.ACTIVE.value
+             and capability.get("status") == CapabilityStatus.ACTIVE.value,
+             "detail": "Organization and issuer capability approved by trust review."},
+            {"check": "DID_WEB_IDENTIFIER", "kind": "TECHNICAL", "passed": has_did,
+             "detail": "did:web identifier recorded." if has_did else "No did:web identifier recorded."},
+            {"check": "SIGNING_KEY", "kind": "TECHNICAL", "passed": signing[0], "detail": signing[1]},
+            {"check": "CREDENTIAL_PROFILES", "kind": "TECHNICAL", "passed": profiles[0], "detail": profiles[1]},
+            {"check": "STATUS_LIST", "kind": "TECHNICAL", "passed": has_did,
+             "detail": "A revocation status list is opened for this identifier with its first credential."},
+        ]
+        return {"ready": all(item["passed"] for item in checks), "checks": checks}
 
     def _require_unique_identity(self, capability: dict[str, Any]) -> None:
         """An active capability names who signs or who asks: one DID or client id, one organization."""

@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from pydantic import Field
 
 from app.api.v1.dependencies import (
+    get_issuer_signing_check,
     get_audit_event_repository,
     get_auth_settings,
     get_clock,
@@ -23,7 +24,8 @@ from app.api.v1.dependencies import (
     require_permission,
 )
 from app.application.ports.repositories import AuditEventRepository
-from app.application.services.organization_service import OrganizationService
+from app.application.services.oid4vci_service import CREDENTIAL_PROFILE_METADATA
+from app.application.services.organization_service import OrganizationService, SigningCheck
 from app.application.services.step_up_service import StepUpService
 from app.config.environment_policy import is_production_like
 from app.domain.auth import AuthenticatedPrincipal
@@ -57,6 +59,7 @@ def get_organization_service(
     audit_events: AuditEventRepository = Depends(get_audit_event_repository),
     settings: Any = Depends(get_auth_settings),
     clock: Any = Depends(get_clock),
+    signing_check: SigningCheck = Depends(get_issuer_signing_check),
 ) -> OrganizationService:
     def record(event_type: str, subject: str, actor: str, metadata: dict[str, str]) -> None:
         now = datetime.now(UTC)
@@ -68,7 +71,9 @@ def get_organization_service(
             _LOGGER.warning("Organization audit event was not written (%s)", type(error).__name__)
 
     return OrganizationService(manager.database, clock=clock, record=record,
-                               production=is_production_like(settings.environment))
+                               production=is_production_like(settings.environment),
+                               signing_check=signing_check,
+                               supported_credential_types=frozenset(CREDENTIAL_PROFILE_METADATA))
 
 
 # ------------------------------------------------------------------ response shapes
@@ -111,6 +116,18 @@ class InvitationCreated(ApiModel):
     invitation_code: str
 
 
+class ReadinessCheck(ApiModel):
+    check: str
+    kind: Literal["LEGAL", "TECHNICAL"]
+    passed: bool
+    detail: str
+
+
+class IssuerReadiness(ApiModel):
+    ready: bool
+    checks: list[ReadinessCheck]
+
+
 class CapabilityView(ApiModel):
     capability_id: str
     organization_id: str
@@ -121,6 +138,7 @@ class CapabilityView(ApiModel):
     issuer_did: str | None = None
     client_id: str | None = None
     redirect_uris: list[str] | None = None
+    readiness: IssuerReadiness | None = None
 
 
 class ReviewItem(ApiModel):
@@ -163,12 +181,14 @@ def _inv(row: dict[str, Any]) -> InvitationView:
                           expires_at=row["expiresAt"])
 
 
-def _cap(row: dict[str, Any]) -> CapabilityView:
+def _cap(row: dict[str, Any], service: OrganizationService | None = None) -> CapabilityView:
     details = row.get("details", {})
+    readiness = (service.issuer_readiness(row) if service is not None and row.get("type") == "ISSUER" else None)
     return CapabilityView(capability_id=row["_id"], organization_id=row["organizationId"], type=row["type"],
                           status=row["status"], credential_types=details.get("credentialTypes", []),
                           purpose=details.get("purpose", ""), issuer_did=details.get("issuerDid"),
-                          client_id=details.get("clientId"), redirect_uris=details.get("redirectUris"))
+                          client_id=details.get("clientId"), redirect_uris=details.get("redirectUris"),
+                          readiness=IssuerReadiness.model_validate(readiness) if readiness else None)
 
 
 # ------------------------------------------------------------------ requests
@@ -295,12 +315,12 @@ def request_capability(organization_id: OrgId, payload: CapabilityRequest, princ
                        service: Service) -> CapabilityView:
     data = payload.model_dump(by_alias=False)
     kind = data.pop("type")
-    return _cap(service.request_capability(principal, organization_id, kind, **data))
+    return _cap(service.request_capability(principal, organization_id, kind, **data), service)
 
 
 @router.get("/organizations/{organization_id}/capabilities", response_model=list[CapabilityView])
 def list_capabilities(organization_id: OrgId, principal: Principal, service: Service) -> list[CapabilityView]:
-    return [_cap(row) for row in service.capabilities(principal, organization_id)]
+    return [_cap(row, service) for row in service.capabilities(principal, organization_id)]
 
 
 # ------------------------------------------------------------------ platform trust review
@@ -335,7 +355,7 @@ def decide_organization(organization_id: OrgId, payload: OrganizationDecision, r
 def capability_queue(reviewer: Reviewer, service: Service,
                      state: Annotated[Literal["PENDING", "ACTIVE", "REJECTED", "SUSPENDED", "REVOKED"],
                                       Query(alias="status")] = "PENDING") -> list[CapabilityView]:
-    return [_cap(row) for row in service.capability_queue(state)]
+    return [_cap(row, service) for row in service.capability_queue(state)]
 
 
 @router.post("/trust-review/capabilities/{capability_id}/decision", response_model=CapabilityView)
@@ -344,7 +364,7 @@ def decide_capability(capability_id: Annotated[str, Path(pattern=_CAP)], payload
                       step_up_token: Annotated[str | None, Header(alias="X-Step-Up-Token")] = None,
                       ) -> CapabilityView:
     step_up.require(reviewer, step_up_token, action="trust-review.decide", resource=capability_id)
-    return _cap(service.decide_capability(reviewer, capability_id, payload.decision, payload.note))
+    return _cap(service.decide_capability(reviewer, capability_id, payload.decision, payload.note), service)
 
 
 # ------------------------------------------------------------------ P-03: the organization's own audit trail
