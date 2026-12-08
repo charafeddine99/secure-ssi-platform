@@ -88,6 +88,22 @@ class AuditChain:
                     raise
         raise PersistenceUnavailableError("The audit chain is too busy to append to.")
 
+    def head(self) -> tuple[int, str] | None:
+        """The newest sealed event as (sequence, hash), or None for an empty chain."""
+        try:
+            newest = next(iter(self._collection.find(_CHAINED).sort("chainSeq", DESCENDING).limit(1)), None)
+        except PyMongoError as error:
+            raise PersistenceUnavailableError("The audit chain cannot be read.") from error
+        return (int(newest["chainSeq"]), str(newest["chainHash"])) if newest else None
+
+    def hash_at(self, sequence: int) -> str | None:
+        """The stored hash of one sequence number, or None when no event has it."""
+        try:
+            document = self._collection.find_one({"chainSeq": sequence})
+        except PyMongoError as error:
+            raise PersistenceUnavailableError("The audit chain cannot be read.") from error
+        return str(document["chainHash"]) if document else None
+
     def verify(self) -> AuditChainReport:
         expected_sequence, previous, checked = 1, GENESIS, 0
         try:

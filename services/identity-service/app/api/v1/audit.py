@@ -12,7 +12,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
-from app.api.v1.dependencies import get_audit_event_repository, require_permission
+from app.api.v1.dependencies import get_audit_checkpoint_service, get_audit_event_repository, require_permission
 from app.application.ports.repositories import AuditEventRepository
 from app.domain.auth import AuthenticatedPrincipal
 from app.domain.permissions import Permission
@@ -132,6 +132,32 @@ def get_audit_integrity(
         unchained=report.unchained,
         first_broken_sequence=report.first_broken_sequence,
     )
+
+
+class AuditAnchorResponse(BaseModel):
+    status: str
+    healthy: bool
+    checkpoints: int = 0
+    chain_head: int = 0
+    anchored_sequence: int = 0
+    store: str = ""
+    write_once: bool = False
+    detail: str = ""
+
+
+@router.get("/audit/anchor", response_model=AuditAnchorResponse)
+def get_audit_anchor(
+    checkpoints: Annotated[Any, Depends(get_audit_checkpoint_service)],
+    _principal: Annotated[AuthenticatedPrincipal, Depends(require_permission(Permission.PLATFORM_AUDIT_READ))],
+) -> AuditAnchorResponse:
+    """P-04: does the chain still hold every checkpointed event? Read-only; publishing runs as a job."""
+    if checkpoints is None:
+        return AuditAnchorResponse(status="NOT_CONFIGURED", healthy=False,
+                                   detail="No outside checkpoint store is configured.")
+    report = checkpoints.verify()
+    return AuditAnchorResponse(status=report.status, healthy=report.healthy, checkpoints=report.checkpoints,
+                               chain_head=report.chain_head, anchored_sequence=report.anchored_sequence,
+                               store=report.store, write_once=report.write_once, detail=report.detail)
 
 
 @router.get("/audit/stats")

@@ -469,6 +469,27 @@ def get_audit_event_repository(
     return _chained_audit_repository(manager)
 
 
+def get_audit_checkpoint_service(
+    manager: MongoConnectionManager = Depends(get_mongo_connection_manager),
+) -> Any:
+    """P-04 outside checkpoints, or None when no checkpoint store is configured."""
+    import os
+
+    from app.application.services.audit_checkpoint import (
+        AuditCheckpointService,
+        FileCheckpointStore,
+        derive_checkpoint_key,
+    )
+
+    path = os.getenv("IDENTITY_AUDIT_CHECKPOINT_PATH", "").strip()
+    if not path:
+        return None
+    root = get_revocation_ledger_settings().mac_key
+    collection = manager.database[AUDIT_EVENTS_COLLECTION]
+    return AuditCheckpointService(AuditChain(collection, derive_chain_key(root)), FileCheckpointStore(path),
+                                  derive_checkpoint_key(root), clock=lambda: datetime.now(UTC))
+
+
 def _chained_audit_repository(
     manager: MongoConnectionManager,
 ) -> MongoAuditEventRepository:

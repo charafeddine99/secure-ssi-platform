@@ -44,11 +44,26 @@ with `--confirm <item>`; they are shown as confirmed by the operator, not as mea
 
   Never remove or recreate the `mongodb_data` volume to "reset" credentials.
 
-## Still owner decisions
+## Audit checkpoints (P-04)
+
+The audit chain shows edits, but not the removal of the newest events. Outside checkpoints close that gap:
+
+```
+python -m app.tools.audit_checkpoint publish --store /anchor/audit-checkpoints.jsonl   # on a schedule
+python -m app.tools.audit_checkpoint verify  --store /anchor/audit-checkpoints.jsonl   # after every restore
+```
+
+Exit code 2 means truncated, rewritten, tampered checkpoints, a broken chain or an unreadable store: alert on
+it; nothing is written then. Set `IDENTITY_AUDIT_CHECKPOINT_PATH` so `GET /api/v1/audit/anchor` reports the
+same check. Keep the file outside the MongoDB volume and copy it off the host. A file is append-only by use,
+not write-once: someone who controls both the database and that file can still hide a removal. A write-once
+store (object lock or an outside timestamping service) is an owner step.
+
 
 - Public HTTPS domain, certificate and the TLS-terminating reverse proxy (`GATEWAY_TRUSTED_PROXY_HOST`).
 - A real KMS/HSM behind `IDENTITY_KMS_REMOTE_BASE_URL`; the development key provider is refused in production.
 - SMTP provider and a verified sender domain.
 - MongoDB TLS certificates, off-site backups and point-in-time recovery.
+- A write-once store for audit checkpoints, and the schedule that publishes them.
 - Image digests for `mongo` and `redis` (the web image runs nginx as an unprivileged user since F-04).
 - Review of legacy issuer/verifier accounts before production mode enforces organization authorization.
