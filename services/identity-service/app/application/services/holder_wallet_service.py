@@ -90,6 +90,8 @@ class _DurableSecurityAudit:
             pass
 
 
+INVALID_WALLET_REFERENCE = "invalid-wallet-reference"
+
 class HolderWalletService:
     def __init__(
         self,
@@ -305,9 +307,15 @@ class HolderWalletService:
         reason: str,
     ) -> None:
         now = self._now()
+        # A probe may send an empty or oversized wallet id. It is still recorded, under a fixed
+        # placeholder subject, so the caller gets the same "not found" answer instead of an audit
+        # validation error (500).
+        usable_subject = (
+            wallet_id if wallet_id.strip() and len(wallet_id) <= 200 else INVALID_WALLET_REFERENCE
+        )
         self._audit.record(
             AuditEventType.HOLDER_OWNERSHIP_REJECTED,
-            subject_id=wallet_id,
+            subject_id=usable_subject,
             actor_id=actor_id,
             correlation_id=correlation_id,
             occurred_at=now,
