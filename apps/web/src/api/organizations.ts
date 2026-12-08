@@ -52,6 +52,8 @@ export interface Capability {
   issuerDid: string | null;
   clientId: string | null;
   redirectUris: string[] | null;
+  /** Verifier capabilities (TASK 18): the only credentialSubject fields this verifier may ask for. */
+  requestedClaims?: string[] | null;
   /** Issuer capabilities only (TASK 17): legal approval and technical set-up, decided by the server. */
   readiness?: IssuerReadiness | null;
 }
@@ -126,7 +128,7 @@ export const acceptInvitation = (invitationCode: string) =>
 
 export const listCapabilities = (orgId: string) => apiRequest<Capability[]>(`${BASE}/organizations/${encodeURIComponent(orgId)}/capabilities`);
 
-export const requestCapability = (orgId: string, request: { type: "ISSUER" | "VERIFIER"; credentialTypes: string[]; purpose: string; issuerDid?: string; clientId?: string; redirectUris?: string[] }) =>
+export const requestCapability = (orgId: string, request: { type: "ISSUER" | "VERIFIER"; credentialTypes: string[]; purpose: string; issuerDid?: string; clientId?: string; redirectUris?: string[]; requestedClaims?: string[] }) =>
   apiRequest<Capability>(`${BASE}/organizations/${encodeURIComponent(orgId)}/capabilities`, { method: "POST", body: compact(request) });
 
 export const reviewQueue = (status = "SUBMITTED") => apiRequest<ReviewItem[]>(`${BASE}/trust-review/organizations?status=${encodeURIComponent(status)}`);

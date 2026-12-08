@@ -160,7 +160,7 @@ const OrganizationWorkspace: React.FC<{ organization: Organization; membership: 
   const [roles, setRoles] = React.useState<OrgRole[]>(["ORG_AUDITOR"]);
   const [code, setCode] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
-  const [cap, setCap] = React.useState({ type: "ISSUER" as "ISSUER" | "VERIFIER", credentialTypes: "", purpose: "", issuerDid: "", clientId: "", redirectUris: "" });
+  const [cap, setCap] = React.useState({ type: "ISSUER" as "ISSUER" | "VERIFIER", credentialTypes: "", purpose: "", issuerDid: "", clientId: "", redirectUris: "", requestedClaims: "" });
   const active = organization.status === "ACTIVE";
 
   const run = async (operation: () => Promise<unknown>, after?: () => void) => {
@@ -224,7 +224,7 @@ const OrganizationWorkspace: React.FC<{ organization: Organization; membership: 
         </ul>
       ))}
       {isAdmin && active && (
-        <form onSubmit={(e) => { e.preventDefault(); void run(() => requestCapability(orgId, { type: cap.type, credentialTypes: cap.credentialTypes.split(",").map((s) => s.trim()).filter(Boolean), purpose: cap.purpose, ...(cap.type === "VERIFIER" ? { clientId: cap.clientId, redirectUris: cap.redirectUris.split(/\s+/).filter(Boolean) } : { issuerDid: cap.issuerDid.trim() }) }), capabilities.reload); }} noValidate aria-label="Request a capability">
+        <form onSubmit={(e) => { e.preventDefault(); void run(() => requestCapability(orgId, { type: cap.type, credentialTypes: cap.credentialTypes.split(",").map((s) => s.trim()).filter(Boolean), purpose: cap.purpose, ...(cap.type === "VERIFIER" ? { clientId: cap.clientId, redirectUris: cap.redirectUris.split(/\s+/).filter(Boolean), requestedClaims: cap.requestedClaims.split(",").map((s) => s.trim()).filter(Boolean) } : { issuerDid: cap.issuerDid.trim() }) }), capabilities.reload); }} noValidate aria-label="Request a capability">
           <SelectField label="Capability" value={cap.type} onChange={(e) => setCap({ ...cap, type: e.target.value as "ISSUER" | "VERIFIER" })}>
             <option value="ISSUER">Issuer</option>
             <option value="VERIFIER">Verifier</option>
@@ -237,10 +237,11 @@ const OrganizationWorkspace: React.FC<{ organization: Organization; membership: 
           {cap.type === "VERIFIER" && (
             <>
               <TextField label="Client identifier" value={cap.clientId} onChange={(e) => setCap({ ...cap, clientId: e.target.value })} required />
+              <TextField label="Claims you will ask for (comma separated)" hint="Only these credential fields can be requested from holders. Ask for as few as the purpose needs." value={cap.requestedClaims} onChange={(e) => setCap({ ...cap, requestedClaims: e.target.value })} required />
               <TextAreaField label="Exact redirect URIs (one per line)" hint="Exact HTTPS URIs; no wildcards or fragments." value={cap.redirectUris} onChange={(e) => setCap({ ...cap, redirectUris: e.target.value })} required />
             </>
           )}
-          <Button type="submit" size="sm" variant="secondary" disabled={!cap.credentialTypes.trim() || cap.purpose.trim().length < 2 || (cap.type === "ISSUER" && !/^did:web:\S+$/.test(cap.issuerDid.trim()))}>Request capability</Button>
+          <Button type="submit" size="sm" variant="secondary" disabled={!cap.credentialTypes.trim() || cap.purpose.trim().length < 2 || (cap.type === "ISSUER" && !/^did:web:\S+$/.test(cap.issuerDid.trim())) || (cap.type === "VERIFIER" && !cap.requestedClaims.trim())}>Request capability</Button>
         </form>
       )}
       {canAudit && <OrganizationAuditPanel organizationId={orgId} />}

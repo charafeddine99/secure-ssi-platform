@@ -31,7 +31,7 @@ export const TrustReviewPage: React.FC = () => {
       </Card>
       <Card title="Capability requests">
         {capabilities.status === "success" && (capabilities.data.length === 0 ? <p className="mb-0">No capability requests are waiting.</p> : (
-          capabilities.data.map((cap) => <CapabilityDecision key={cap.capabilityId} id={cap.capabilityId} summary={`${cap.type} for ${cap.organizationId}: ${cap.credentialTypes.join(", ")}${cap.issuerDid ? ` · ${cap.issuerDid}` : ""}${cap.redirectUris ? ` · redirect ${cap.redirectUris.join(" ")}` : ""} · ${cap.purpose}`} readiness={cap.readiness} onDone={capabilities.reload} />)
+          capabilities.data.map((cap) => <CapabilityDecision key={cap.capabilityId} id={cap.capabilityId} summary={`${cap.type} for ${cap.organizationId}: ${cap.credentialTypes.join(", ")}${cap.issuerDid ? ` · ${cap.issuerDid}` : ""}${cap.requestedClaims?.length ? ` · claims ${cap.requestedClaims.join(", ")}` : ""}${cap.redirectUris ? ` · redirect ${cap.redirectUris.join(" ")}` : ""} · ${cap.purpose}`} readiness={cap.readiness} onDone={capabilities.reload} />)
         ))}
         {capabilities.status === "error" && <ErrorState error={capabilities.error} title="Capability requests are unavailable" onRetry={capabilities.reload} />}
       </Card>

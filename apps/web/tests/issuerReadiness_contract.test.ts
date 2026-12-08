@@ -25,3 +25,10 @@ const review = readFileSync(new URL("../src/pages/admin/TrustReviewPage.tsx", im
 check(review.includes("<IssuerReadinessList"), "the trust review shows readiness");
 check(!/private|secret|jwk/i.test(list), "the readiness list never mentions key material");
 console.log(`issuer readiness contract: ${checks} checks passed`);
+
+// TASK 18: verifier claim minimization reaches the form and the review.
+const policy = readFileSync(new URL("../../../services/identity-service/app/application/services/verifier_policy.py", import.meta.url), "utf8");
+assert.ok(policy.includes("def request_outside_approval"), "the server checks requests against the approval");
+assert.ok(workspace.includes("requestedClaims: cap.requestedClaims.split"), "a verifier request sends its claims");
+assert.ok(review.includes("cap.requestedClaims"), "the trust review shows the claims");
+console.log("verifier claim minimization contract: 3 checks passed");
