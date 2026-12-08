@@ -330,6 +330,11 @@ services:
 
   mongodb:
     image: mongo:7
+    # The image entrypoint only needs to fix data ownership and drop to its own user.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID]
+    security_opt:
+      - no-new-privileges:true
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:-prototype}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:-change-me}
@@ -361,6 +366,11 @@ services:
 
   redis:
     image: redis:7-alpine
+    # The image entrypoint only needs to fix data ownership and drop to its own user.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID]
+    security_opt:
+      - no-new-privileges:true
     # REDIS_PASSWORD set: clients must authenticate (needed when the gateway shares state here).
     # The password goes into a config file readable only by the redis user (not onto the command line),
     # and the image's entrypoint still starts the server as the unprivileged redis user.
