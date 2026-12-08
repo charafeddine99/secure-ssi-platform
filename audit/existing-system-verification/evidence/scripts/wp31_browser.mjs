@@ -262,15 +262,27 @@ try {
   // ---- two guardians approve in the browser
   for (const n of ["g1", "g2"]) {
     await signIn(email(n), accounts[email(n)].password);
-    await go("/guardian");
-    await click("Review");
-    await waitText("Your decision");
-    if (n === "g1") await screenshot("guardian-review");
-    await mouseClick(await waitFor(`()=>document.querySelector('input[type=checkbox]')`));
-    await click("Approve");
-    await click("Sign and approve");
-    await confirmCode(n);
-    await waitText("Your decision was recorded");
+    // All test accounts share one address, so the gateway's per-address limit for sensitive paths
+    // (recovery, step-up) can answer 429 to the approval itself. rateGuard then waits the minute out
+    // and reloads, which drops the open dialog: review and approve again (the 429 never reached
+    // the service, so nothing was recorded the first time).
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await go("/guardian");
+        await click("Review");
+        await waitText("Your decision");
+        if (n === "g1" && attempt === 1) await screenshot("guardian-review");
+        await mouseClick(await waitFor(`()=>document.querySelector('input[type=checkbox]')`));
+        await click("Approve");
+        await click("Sign and approve");
+        await confirmCode(n);
+        await waitText("Your decision was recorded");
+        break;
+      } catch (error) {
+        if (attempt >= 2) throw error;
+        console.log(`${n}: approval interrupted (${error.message}); reviewing again`);
+      }
+    }
     report(`${n} approves, signed in the browser`, true);
     await signOut();
   }
