@@ -104,6 +104,8 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
             "/api/v1/identity/auth/login",
             "/api/v1/identity/auth/token",
             "/api/v1/identity/auth/password-reset",
+            # P-01: confirmation links are sent and claimed here (unauthenticated, writes a record).
+            "/api/v1/identity/auth/email-verification",
             # SEC-04: second-factor code checks get the strict per-address limit too.
             "/api/v1/identity/auth/step-up",
             "/api/v1/identity/auth/mfa/totp",
