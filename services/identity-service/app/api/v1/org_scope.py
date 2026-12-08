@@ -60,6 +60,9 @@ class VerifierScope:
     owner_id: str
     organization_id: str | None
     client_id: str | None
+    # TASK 18: what the trust review approved this organization to ask for (None in the legacy scope).
+    approved_types: tuple[str, ...] | None = None
+    approved_claims: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -115,8 +118,9 @@ class VerifierResolver:
             return VerifierScope(self.principal, self.principal.id, None, None)
         organization, capability = self.organizations.acting_scope(
             self.principal, OrgPermission.PRESENTATION_VERIFY, self.organization_id)
-        return VerifierScope(self.principal, organization["_id"], organization["_id"],
-                             (capability.get("details") or {}).get("clientId"))
+        details = capability.get("details") or {}
+        return VerifierScope(self.principal, organization["_id"], organization["_id"], details.get("clientId"),
+                             tuple(details.get("credentialTypes") or ()), tuple(details.get("requestedClaims") or ()))
 
 
 def get_verifier_resolver(

@@ -68,7 +68,7 @@ try {
   expect("lifecycle", "the applicant cannot decide their own application", await as.xadmin("POST", `${ID}/trust-review/organizations/${x1.organizationId}/decision`, approve), [403]);
   const rejected = await decideOrg(x1.organizationId, { decision: "REJECT", note: "synthetic rejection" });
   report("lifecycle", "SUBMITTED -> REJECTED", rejected.status === 200 && rejected.data.status === "REJECTED", `status ${rejected.status} ${rejected.data?.status}`);
-  expect("lifecycle", "a rejected organization cannot apply for a capability", await as.xadmin("POST", `${ID}/organizations/${x1.organizationId}/capabilities`, { type: "VERIFIER", credentialTypes: ["UniversityAffiliationCredential"], purpose: "synthetic checks", clientId: `x.${run}.wp37.test`, redirectUris: [`https://x.${run}.wp37.test/cb`] }), [403, 404, 409]);
+  expect("lifecycle", "a rejected organization cannot apply for a capability", await as.xadmin("POST", `${ID}/organizations/${x1.organizationId}/capabilities`, { type: "VERIFIER", credentialTypes: ["UniversityAffiliationCredential"], requestedClaims: ["affiliation"], purpose: "synthetic checks", clientId: `x.${run}.wp37.test`, redirectUris: [`https://x.${run}.wp37.test/cb`] }), [403, 404, 409]);
   const x2 = (await as.xadmin("POST", `${ID}/organizations/applications`, application(`WP37 Lifecycle ${run}`, "COMPANY"))).data.organizationId;
   const half = await decideOrg(x2, { ...approve, representativeVerified: false });
   report("lifecycle", "approval without the representative check is refused", half.status >= 400, `status ${half.status}`);
@@ -83,10 +83,10 @@ try {
   const A = (await as.aadmin("POST", `${ID}/organizations/applications`, application(`WP37 University A ${run}`))).data.organizationId;
   await decideOrg(A, approve);
   const aIssuer = (await as.aadmin("POST", `${ID}/organizations/${A}/capabilities`, { type: "ISSUER", credentialTypes: ["UniversityAffiliationCredential"], purpose: "affiliation", issuerDid: "did:web:issuer.example" })).data;
-  const aVerifier = (await as.aadmin("POST", `${ID}/organizations/${A}/capabilities`, { type: "VERIFIER", credentialTypes: ["UniversityAffiliationCredential"], purpose: "checks", clientId: `verify.a-${run}.wp37.test`, redirectUris: [`https://verify.a-${run}.wp37.test/cb`] })).data;
+  const aVerifier = (await as.aadmin("POST", `${ID}/organizations/${A}/capabilities`, { type: "VERIFIER", credentialTypes: ["UniversityAffiliationCredential"], requestedClaims: ["affiliation"], purpose: "checks", clientId: `verify.a-${run}.wp37.test`, redirectUris: [`https://verify.a-${run}.wp37.test/cb`] })).data;
   const B = (await as.badmin("POST", `${ID}/organizations/applications`, application(`WP37 Company B ${run}`, "COMPANY"))).data.organizationId;
   await decideOrg(B, approve);
-  const bVerifier = (await as.badmin("POST", `${ID}/organizations/${B}/capabilities`, { type: "VERIFIER", credentialTypes: ["UniversityAffiliationCredential"], purpose: "hiring", clientId: `verify.b-${run}.wp37.test`, redirectUris: [`https://verify.b-${run}.wp37.test/cb`] })).data;
+  const bVerifier = (await as.badmin("POST", `${ID}/organizations/${B}/capabilities`, { type: "VERIFIER", credentialTypes: ["UniversityAffiliationCredential"], requestedClaims: ["affiliation"], purpose: "hiring", clientId: `verify.b-${run}.wp37.test`, redirectUris: [`https://verify.b-${run}.wp37.test/cb`] })).data;
   for (const cap of [aIssuer, aVerifier, bVerifier]) {
     const d = await decideCap(cap.capabilityId, "APPROVE");
     if (d.status !== 200) throw new Error(`capability approval failed ${d.status}`);
@@ -137,7 +137,7 @@ try {
   expect("isolation", "B admin cannot invite into A", await invite(as.badmin, A, "intruder", ["ORG_ADMIN"]), [403, 404]);
   expect("isolation", "B admin cannot change roles in A", await as.badmin("PUT", `${ID}/organizations/${A}/members/${memberships.io.membershipId}/roles`, { roles: ["ORG_ADMIN"] }), [403, 404]);
   expect("isolation", "B admin cannot remove an A member", await as.badmin("DELETE", `${ID}/organizations/${A}/members/${memberships.io.membershipId}`), [403, 404]);
-  expect("isolation", "B admin cannot add a capability to A", await as.badmin("POST", `${ID}/organizations/${A}/capabilities`, { type: "VERIFIER", credentialTypes: ["UniversityAffiliationCredential"], purpose: "synthetic intrusion", clientId: `evil.${run}.wp37.test`, redirectUris: [`https://evil.${run}.wp37.test/cb`] }), [403, 404]);
+  expect("isolation", "B admin cannot add a capability to A", await as.badmin("POST", `${ID}/organizations/${A}/capabilities`, { type: "VERIFIER", credentialTypes: ["UniversityAffiliationCredential"], requestedClaims: ["affiliation"], purpose: "synthetic intrusion", clientId: `evil.${run}.wp37.test`, redirectUris: [`https://evil.${run}.wp37.test/cb`] }), [403, 404]);
   expect("isolation", "B admin cannot list A invitations", await as.badmin("GET", `${ID}/organizations/${A}/invitations`), [403, 404]);
   const aSession = (await as.vo("POST", `/api/v1/oid4vp/requests?organizationId=${A}`, REQUEST)).data.sessionId;
   expect("isolation", "B verifier cannot read A's verifier session", await as.bvo("GET", `/api/v1/oid4vp/requests/${aSession}`), [403, 404]);

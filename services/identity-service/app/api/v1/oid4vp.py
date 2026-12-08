@@ -18,6 +18,8 @@ from app.api.v1.dependencies import (
     require_permission,
 )
 from app.application.services.oid4vp_service import Oid4vpService
+from app.application.services.dcql_engine import build_dcql_query_from_types_and_fields
+from app.application.services.verifier_policy import request_outside_approval
 from app.application.services.holder_wallet_service import HolderWalletService
 from app.application.services.presentation_service import HolderPresentationService
 from app.domain.auth import AuthenticatedPrincipal
@@ -30,6 +32,7 @@ from app.domain.oid4vp import (
     VerificationSessionStatus,
 )
 from app.domain.dcql import (
+    DcqlQuery,
     MalformedDcqlQueryError,
     UnsupportedDcqlFeatureError,
 )
@@ -249,6 +252,17 @@ def create_verification_session(
     service: Oid4vpService = Depends(get_oid4vp_service),
 ) -> VerificationSessionResponse:
     signer = request_object_signer()
+    if scope.organization_id is not None:
+        # TASK 18: an organization asks only for what its verifier capability was approved for.
+        try:
+            query = (DcqlQuery.from_dict(payload.dcql_query) if payload.dcql_query is not None
+                     else build_dcql_query_from_types_and_fields(payload.requested_credential_types,
+                                                                 payload.requested_fields))
+        except (MalformedDcqlQueryError, UnsupportedDcqlFeatureError, ValueError) as e:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+        problem = request_outside_approval(query, scope.approved_types or (), scope.approved_claims or ())
+        if problem:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=problem)
     try:
         session = service.create_session(
             owner_user_id=scope.owner_id,

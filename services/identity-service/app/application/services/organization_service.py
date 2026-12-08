@@ -56,6 +56,9 @@ INVITATION_LIFETIME = timedelta(hours=72)
 _CLIENT_ID = re.compile(r"^[A-Za-z0-9._:/-]{3,200}$")
 _DID = re.compile(r"^did:[a-z0-9]+:[A-Za-z0-9._:%-]{1,2000}$")
 _TYPE = re.compile(r"^[A-Za-z0-9._:-]{1,100}$")
+#: A claim name inside credentialSubject (letters of any script, digits, space, . : _ -).
+_CLAIM = re.compile(r"^[^\W][\w .:-]{0,99}$")
+MAX_VERIFIER_CLAIMS = 30
 _INDEXES = {
     MEMBERSHIPS: [IndexModel([("organizationId", ASCENDING), ("userId", ASCENDING)], unique=True,
                              name="uq_membership_org_user"),
@@ -361,7 +364,8 @@ class OrganizationService:
     # ---------------------------------------------------------------- capabilities
     def request_capability(self, principal: AuthenticatedPrincipal, organization_id: str, capability: str,
                            *, credential_types: list[str], purpose: str, issuer_did: str | None = None,
-                           client_id: str | None = None, redirect_uris: list[str] | None = None) -> dict[str, Any]:
+                           client_id: str | None = None, redirect_uris: list[str] | None = None,
+                           requested_claims: list[str] | None = None) -> dict[str, Any]:
         self.access(principal, organization_id, OrgPermission.ORGANIZATION_MANAGE)
         kind = CapabilityType(capability)
         if not credential_types or any(not _TYPE.fullmatch(t) for t in credential_types):
@@ -376,6 +380,11 @@ class OrganizationService:
                 raise OrganizationStateError("A verifier needs a client identifier.")
             details["clientId"] = client_id
             details["redirectUris"] = validate_redirect_uris(redirect_uris or [], production=self._production)
+            claims = sorted({c.strip() for c in requested_claims or []})
+            if len(claims) > MAX_VERIFIER_CLAIMS or any(not _CLAIM.fullmatch(c) for c in claims):
+                raise OrganizationStateError(f"List up to {MAX_VERIFIER_CLAIMS} claim names, one per field.")
+            # Claim minimization (TASK 18): the review sees exactly which fields this verifier may ask for.
+            details["requestedClaims"] = claims
         if self._db[CAPABILITIES].find_one({"organizationId": organization_id, "type": kind.value,
                                             "status": {"$in": ["PENDING", "ACTIVE"]}}):
             raise OrganizationStateError(f"An {kind.value.lower()} capability is already pending or active.")
@@ -522,6 +531,8 @@ class OrganizationService:
                 raise OrganizationStateError("An issuer capability needs the organization's did:web identifier.")
         else:
             field, value = "details.clientId", details.get("clientId")
+            if not details.get("requestedClaims"):
+                raise OrganizationStateError("A verifier capability needs the claims it may request (claim minimization).")
         if self._db[CAPABILITIES].find_one({
             "type": capability["type"], field: value, "status": CapabilityStatus.ACTIVE.value,
             "organizationId": {"$ne": capability["organizationId"]},

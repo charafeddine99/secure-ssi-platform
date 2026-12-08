@@ -43,10 +43,10 @@ try {
   const uni = (await as.alice("POST", `${ID}/organizations/applications`, application("WP35 University"))).data.organizationId;
   await decideOrg(uni, approve);
   const issuerCap = await as.alice("POST", `${ID}/organizations/${uni}/capabilities`, { type: "ISSUER", credentialTypes: ["UniversityAffiliationCredential"], purpose: "affiliation", issuerDid: "did:web:issuer.example" });
-  const verifierCap = await as.alice("POST", `${ID}/organizations/${uni}/capabilities`, { type: "VERIFIER", credentialTypes: ["UniversityAffiliationCredential"], purpose: "checks", clientId: `verify.uni-${run}.wp35.test`, redirectUris: [`https://verify.uni-${run}.wp35.test/cb`] });
+  const verifierCap = await as.alice("POST", `${ID}/organizations/${uni}/capabilities`, { type: "VERIFIER", credentialTypes: ["UniversityAffiliationCredential"], requestedClaims: ["affiliation"], purpose: "checks", clientId: `verify.uni-${run}.wp35.test`, redirectUris: [`https://verify.uni-${run}.wp35.test/cb`] });
   const corp = (await as.carol("POST", `${ID}/organizations/applications`, { ...application("WP35 Corp"), organizationType: "COMPANY" })).data.organizationId;
   await decideOrg(corp, approve);
-  const corpCap = await as.carol("POST", `${ID}/organizations/${corp}/capabilities`, { type: "VERIFIER", credentialTypes: ["UniversityAffiliationCredential"], purpose: "hiring", clientId: `verify.corp-${run}.wp35.test`, redirectUris: [`https://verify.corp-${run}.wp35.test/cb`] });
+  const corpCap = await as.carol("POST", `${ID}/organizations/${corp}/capabilities`, { type: "VERIFIER", credentialTypes: ["UniversityAffiliationCredential"], requestedClaims: ["affiliation"], purpose: "hiring", clientId: `verify.corp-${run}.wp35.test`, redirectUris: [`https://verify.corp-${run}.wp35.test/cb`] });
   await join(as.alice, "bob", uni, ["ISSUER_OPERATOR", "VERIFIER_OPERATOR"]);
   await join(as.carol, "dave", corp, ["VERIFIER_MANAGER"]);
 

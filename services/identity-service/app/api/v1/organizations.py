@@ -138,6 +138,7 @@ class CapabilityView(ApiModel):
     issuer_did: str | None = None
     client_id: str | None = None
     redirect_uris: list[str] | None = None
+    requested_claims: list[str] | None = None
     readiness: IssuerReadiness | None = None
 
 
@@ -188,6 +189,7 @@ def _cap(row: dict[str, Any], service: OrganizationService | None = None) -> Cap
                           status=row["status"], credential_types=details.get("credentialTypes", []),
                           purpose=details.get("purpose", ""), issuer_did=details.get("issuerDid"),
                           client_id=details.get("clientId"), redirect_uris=details.get("redirectUris"),
+                          requested_claims=details.get("requestedClaims"),
                           readiness=IssuerReadiness.model_validate(readiness) if readiness else None)
 
 
@@ -227,6 +229,7 @@ class CapabilityRequest(ApiModel):
     issuer_did: str | None = Field(default=None, max_length=2048)
     client_id: str | None = Field(default=None, max_length=200)
     redirect_uris: list[str] | None = Field(default=None, max_length=10)
+    requested_claims: list[str] | None = Field(default=None, max_length=30)
 
 
 class OrganizationDecision(ApiModel):

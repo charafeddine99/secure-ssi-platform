@@ -62,9 +62,10 @@ class Platform:
             self.approve(self.service.request_capability(admin, org, "ISSUER", credential_types=["UniversityDegree"],
                                                          purpose="diplomas", issuer_did=issuer_did)["_id"])
         if client_id:
-            self.approve(self.service.request_capability(admin, org, "VERIFIER", credential_types=["UniversityDegree"],
-                                                         purpose="checks", client_id=client_id,
-                                                         redirect_uris=[f"https://{client_id}/callback"])["_id"])
+            self.approve(self.service.request_capability(
+                admin, org, "VERIFIER", credential_types=["UniversityDegree", "QualifiedElectronicAttestationCredential"],
+                purpose="checks", client_id=client_id, redirect_uris=[f"https://{client_id}/callback"],
+                requested_claims=["Sertifika Sahibi", "Unvan", "Yetki Kapsami"])["_id"])
         return org
 
     def approve(self, capability_id: str) -> dict[str, Any]:
@@ -232,7 +233,7 @@ def test_one_did_and_one_client_id_belong_to_one_organization(platform: Platform
         platform.approve(same_did["_id"])
     same_client = platform.service.request_capability(CAROL, corp, "VERIFIER", credential_types=["X"], purpose="p",
                                                       client_id="verify.uni.example",
-                                                      redirect_uris=["https://corp.example/cb"])
+                                                      redirect_uris=["https://corp.example/cb"], requested_claims=["Unvan"])
     with pytest.raises(OrganizationStateError, match="Another organization"):
         platform.approve(same_client["_id"])
 
