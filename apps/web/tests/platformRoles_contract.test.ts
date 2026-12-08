@@ -66,6 +66,12 @@ try {
   await inviteAdministrator("old@platform.example", "step-up");
   check((calls[0].body as { role: string }).role === "platform_auditor", "the invitation names the platform role");
   check((calls[1].body as { role: string }).role === "admin", "the default invitation stays an administrator");
+  // TASK 16: the evidence rule matches the identity service, and the review page shows the manual sources.
+  const domain = readFileSync(new URL("../../../services/identity-service/app/domain/organization.py", import.meta.url), "utf8");
+  const { MINIMUM_EVIDENCE_LENGTH } = await import("../src/api/organizations.ts");
+  check(domain.includes(`MINIMUM_EVIDENCE_LENGTH = ${MINIMUM_EVIDENCE_LENGTH}`), "the evidence length rule matches the identity service");
+  const review = readFileSync(new URL("../src/pages/admin/TrustReviewPage.tsx", import.meta.url), "utf8");
+  check(review.includes("entityEvidenceSources") && review.includes("not queried automatically"), "the review page lists the sources as manual checks");
   console.log(`platform roles contract: ${checks} checks passed`);
 } finally {
   globalThis.fetch = originalFetch;

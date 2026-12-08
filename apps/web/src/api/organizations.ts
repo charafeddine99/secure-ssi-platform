@@ -75,7 +75,13 @@ export interface ReviewItem {
   authorityEvidence: string;
   officialContact: string;
   intendedUse: string;
+  /** Where to check, by hand, for this organization type. Nothing is queried automatically. */
+  entityEvidenceSources?: string[];
+  representativeEvidenceSources?: string[];
 }
+
+/** Same rule as the identity service: an approval says which source was checked and what it showed. */
+export const MINIMUM_EVIDENCE_LENGTH = 10;
 
 /** Empty optional fields are left out, so the server never sees "" as a value. */
 function compact<T extends object>(value: T): T {

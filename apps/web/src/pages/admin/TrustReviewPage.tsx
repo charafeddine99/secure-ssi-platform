@@ -1,5 +1,5 @@
 import React from "react";
-import { capabilityQueue, decideCapability, decideOrganization, reviewQueue, TRUST_REVIEW_ACTION, type ReviewItem } from "../../api/organizations.ts";
+import { capabilityQueue, decideCapability, decideOrganization, MINIMUM_EVIDENCE_LENGTH, reviewQueue, TRUST_REVIEW_ACTION, type ReviewItem } from "../../api/organizations.ts";
 import { Page } from "../../components/ui/PageHeader.tsx";
 import { Card } from "../../components/ui/Card.tsx";
 import { Button } from "../../components/ui/Button.tsx";
@@ -38,6 +38,15 @@ export const TrustReviewPage: React.FC = () => {
   );
 };
 
+/** Manual checks only: these registries are not queried by the platform. */
+const SourceList: React.FC<{ title: string; sources?: string[] }> = ({ title, sources }) =>
+  sources && sources.length > 0 ? (
+    <div className="small mb-1">
+      <span className="text-secondary">{title} (checked by you, not queried automatically):</span>
+      <ul className="mb-1">{sources.map((source) => <li key={source}>{source}</li>)}</ul>
+    </div>
+  ) : null;
+
 const OrganizationDecision: React.FC<{ item: ReviewItem; onDone: () => void }> = ({ item, onDone }) => {
   const withStepUp = useStepUp();
   const org = item.organization;
@@ -62,14 +71,16 @@ const OrganizationDecision: React.FC<{ item: ReviewItem; onDone: () => void }> =
       <p className="text-secondary small mb-2">{org.organizationType} · {org.jurisdiction} · registry: {org.registrationReference ?? "not given"} · domain: {org.officialDomain ?? "not given"} · capabilities asked: {org.requestedCapabilities.join(", ") || "none"}</p>
       <p className="small mb-1"><strong>Applicant</strong> {item.applicantTitle} (<code>{item.applicantUserId}</code>) · evidence: {item.authorityEvidence}</p>
       <p className="small mb-2"><strong>Official contact</strong> {item.officialContact} · <strong>Use</strong> {item.intendedUse}</p>
+      <SourceList title="Where to check that it exists" sources={item.entityEvidenceSources} />
       <Checkbox label="The organization exists (checked in an official registry or founding law)" checked={entity} onChange={() => setEntity(!entity)} />
       <TextAreaField label="How the organization was verified" value={entityEvidence} onChange={(e) => setEntityEvidence(e.target.value)} maxLength={1000} />
+      <SourceList title="Where to check the applicant's authority" sources={item.representativeEvidenceSources} />
       <Checkbox label="The applicant may act for it (confirmed through the organization's own channel)" checked={representative} onChange={() => setRepresentative(!representative)} />
       <TextAreaField label="How the applicant's authority was verified" value={representativeEvidence} onChange={(e) => setRepresentativeEvidence(e.target.value)} maxLength={1000} />
       <TextAreaField label="Decision note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} required />
       {error && <Alert tone="danger" live="assertive" title="Not decided" className="mb-3">{error}</Alert>}
       <div className="btn-list">
-        <Button onClick={() => decide("APPROVE")} disabled={!entity || !representative || note.trim().length < 2}>Approve</Button>
+        <Button onClick={() => decide("APPROVE")} disabled={!entity || !representative || note.trim().length < 2 || entityEvidence.trim().length < MINIMUM_EVIDENCE_LENGTH || representativeEvidence.trim().length < MINIMUM_EVIDENCE_LENGTH}>Approve</Button>
         <Button variant="danger" onClick={() => decide("REJECT")} disabled={note.trim().length < 2}>Reject</Button>
       </div>
     </section>
