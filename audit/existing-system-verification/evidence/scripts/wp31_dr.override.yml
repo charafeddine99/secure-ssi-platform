@@ -2,7 +2,7 @@
 services:
   web:
     ports: !override
-      - "127.0.0.1:29400:80"
+      - "127.0.0.1:29400:8080"
   api-gateway:
     ports: !override
       - "127.0.0.1:29480:8000"
