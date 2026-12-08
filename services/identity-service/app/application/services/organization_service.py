@@ -482,6 +482,12 @@ class OrganizationService:
             self._db[MEMBERSHIPS].update_one(
                 {"organizationId": organization_id, "userId": applicant, "status": MembershipStatus.PENDING.value},
                 {"$set": {"status": MembershipStatus.ACTIVE.value, "acceptedAt": now}})
+            # TASK 22: members of a migrated legacy group were listed in the reviewed plan; they start with
+            # the organization's approval, like the applicant. Nobody else's pending membership changes.
+            self._db[MEMBERSHIPS].update_many(
+                {"organizationId": organization_id, "status": MembershipStatus.PENDING.value,
+                 "migrationBatch": {"$exists": True}},
+                {"$set": {"status": MembershipStatus.ACTIVE.value, "acceptedAt": now}})
         if new_status not in _TRUST_REMOVING:  # grant trust only once the decision is stored
             for capability in issuers:
                 trust_hook(capability, after, reviewer.id)

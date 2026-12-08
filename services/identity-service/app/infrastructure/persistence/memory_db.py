@@ -327,6 +327,8 @@ def _matches(document: dict[str, Any], filters: dict[str, Any]) -> bool:
                 return False
             if "$gt" in expected and (actual is None or actual <= expected["$gt"]):
                 return False
+            if "$exists" in expected and (actual is not None) != bool(expected["$exists"]):
+                return False
             continue
         if actual != expected:
             return False
