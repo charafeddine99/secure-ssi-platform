@@ -57,5 +57,6 @@ def test_every_compose_service_drops_capabilities_and_blocks_privilege_gain() ->
     for name, service in compose["services"].items():
         assert service.get("cap_drop") == ["ALL"], name
         assert "no-new-privileges:true" in service.get("security_opt", []), name
-    for name in ("mongodb", "redis"):
-        assert set(compose["services"][name]["cap_add"]) == {"CHOWN", "SETUID", "SETGID"}
+    entrypoint_caps = {"CHOWN", "SETUID", "SETGID"}
+    assert set(compose["services"]["redis"]["cap_add"]) == entrypoint_caps
+    assert set(compose["services"]["mongodb"]["cap_add"]) == entrypoint_caps | {"DAC_OVERRIDE"}

@@ -330,9 +330,10 @@ services:
 
   mongodb:
     image: mongo:7
-    # The image entrypoint only needs to fix data ownership and drop to its own user.
+    # The image entrypoint only needs to fix data ownership and drop to its own user;
+    # DAC_OVERRIDE lets its root ownership check read an existing data directory (0700 subfolders).
     cap_drop: [ALL]
-    cap_add: [CHOWN, SETUID, SETGID]
+    cap_add: [CHOWN, SETUID, SETGID, DAC_OVERRIDE]
     security_opt:
       - no-new-privileges:true
     environment:
