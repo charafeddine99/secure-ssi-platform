@@ -14,7 +14,7 @@ export {
 
 export type LoginResult =
   | { ok: true }
-  | { ok: false; reason: "invalid_credentials" | "unavailable"; message: string };
+  | { ok: false; reason: "invalid_credentials" | "email_not_verified" | "unavailable"; message: string };
 
 export interface AuthContextValue {
   user: SessionUser | null;

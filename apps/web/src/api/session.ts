@@ -1,4 +1,5 @@
 import { apiRequest, isApiError } from "../lib/http.ts";
+import { EMAIL_NOT_VERIFIED, EmailNotVerifiedError } from "./emailVerification.ts";
 
 export type AppRole = "HOLDER" | "ISSUER" | "VERIFIER" | "ADMIN";
 
@@ -131,6 +132,7 @@ export async function authenticateBackend(username: string, password: string): P
     });
   } catch (error) {
     if (isApiError(error) && error.status === 401) return null;
+    if (isApiError(error) && error.status === 403 && error.code === EMAIL_NOT_VERIFIED) throw new EmailNotVerifiedError();
     if (isApiError(error) && error.status !== null) {
       throw new Error(`Identity Service rejected the sign-in request (HTTP ${error.status}).`);
     }

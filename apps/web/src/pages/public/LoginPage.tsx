@@ -1,9 +1,11 @@
 import React from "react";
 import { Link, Navigate, useLocation } from "react-router-dom";
-import { IconCircleCheck, IconLogin2, IconPalette } from "@tabler/icons-react";
+import { IconCircleCheck, IconLogin2, IconMail, IconPalette } from "@tabler/icons-react";
+import { resendEmailVerification } from "../../api/emailVerification.ts";
 import { Alert } from "../../components/ui/Alert.tsx";
 import { Button } from "../../components/ui/Button.tsx";
 import { TextField } from "../../components/ui/Field.tsx";
+import { describeError } from "../../lib/http.ts";
 import { BrandMark } from "../../components/ssi/BrandMark.tsx";
 import { useAuth } from "../../context/AuthContext.ts";
 import { roleHomePath } from "../../routes/navigation.ts";
@@ -24,6 +26,9 @@ export const LoginPage: React.FC = () => {
   const [errors, setErrors] = React.useState<{ username?: string; password?: string }>({});
   const [failure, setFailure] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
+  // Set only after the password was accepted for an account whose address is not confirmed yet.
+  const [unverified, setUnverified] = React.useState<string | null>(null);
+  const [resend, setResend] = React.useState<{ busy: boolean; answer: string | null; error: string | null }>({ busy: false, answer: null, error: null });
 
   React.useEffect(() => { document.title = "Sign in · Secure SSI Platform"; }, []);
 
@@ -36,6 +41,8 @@ export const LoginPage: React.FC = () => {
     if (!password) next.password = "Enter your password.";
     setErrors(next);
     setFailure(null);
+    setUnverified(null);
+    setResend({ busy: false, answer: null, error: null });
     if (next.username || next.password) {
       document.getElementById(next.username ? "login-username" : "login-password")?.focus();
       return;
@@ -45,7 +52,18 @@ export const LoginPage: React.FC = () => {
     setBusy(false);
     if (!result.ok) {
       setFailure(result.message);
+      if (result.reason === "email_not_verified") setUnverified(username.trim());
       setPassword("");
+    }
+  };
+
+  const onResend = async () => {
+    if (!unverified) return;
+    setResend({ busy: true, answer: null, error: null });
+    try {
+      setResend({ busy: false, answer: await resendEmailVerification(unverified), error: null });
+    } catch (cause) {
+      setResend({ busy: false, answer: null, error: describeError(cause) });
     }
   };
 
@@ -70,7 +88,22 @@ export const LoginPage: React.FC = () => {
                 <div className="vstack gap-3 mb-3">
                   {sessionExpired && !failure && <Alert tone="warning" live="polite" title="Your session ended">Sign in again to continue.</Alert>}
                   {status === "unavailable" && <Alert tone="danger" live="polite" title="Identity Service unreachable">Try signing in again.</Alert>}
-                  {failure && <div id="login-failure"><Alert tone="danger" live="assertive" title="Sign-in failed">{failure}</Alert></div>}
+                  {failure && unverified && (
+                    <div id="login-failure">
+                      <Alert tone="warning" live="assertive" title="E-mail address not confirmed">
+                        {failure}
+                        <div className="mt-2">
+                          {resend.answer ? (
+                            <span role="status">{resend.answer}</span>
+                          ) : (
+                            <Button type="button" variant="secondary" size="sm" loading={resend.busy} onClick={onResend} icon={<IconMail aria-hidden="true" />}>Send a new link</Button>
+                          )}
+                          {resend.error && <div className="text-danger mt-1" role="alert">{resend.error}</div>}
+                        </div>
+                      </Alert>
+                    </div>
+                  )}
+                  {failure && !unverified && <div id="login-failure"><Alert tone="danger" live="assertive" title="Sign-in failed">{failure}</Alert></div>}
                 </div>
               ) : null}
               <TextField

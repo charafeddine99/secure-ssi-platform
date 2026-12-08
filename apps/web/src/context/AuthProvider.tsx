@@ -4,6 +4,7 @@ import type { IdentityPermission } from "../api/session.ts";
 import { SESSION_EXPIRED_EVENT } from "../lib/http.ts";
 import { clearSessionMarker, hasSessionMarker, markSession } from "../lib/tokenStore.ts";
 import { clearOrganizationSelection } from "../lib/organizationWorkspace.ts";
+import { EmailNotVerifiedError } from "../api/emailVerification.ts";
 import { AuthContext, type AuthContextValue, type LoginResult, type SessionUser } from "./AuthContext.ts";
 
 /**
@@ -59,6 +60,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setSessionExpired(false);
       return { ok: true };
     } catch (error) {
+      if (error instanceof EmailNotVerifiedError) return { ok: false, reason: "email_not_verified", message: error.message };
       return { ok: false, reason: "unavailable", message: error instanceof Error ? error.message : "Sign-in could not be completed." };
     }
   }, []);

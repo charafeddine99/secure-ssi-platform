@@ -47,6 +47,7 @@ const AuditExplorerPage = lazy(() => import("../pages/admin/AuditExplorerPage.ts
 const RegisterPage = lazy(() => import("../pages/public/RegisterPage.tsx"), "RegisterPage");
 const ForgotPasswordPage = lazy(() => import("../pages/public/PasswordResetPages.tsx"), "ForgotPasswordPage");
 const ResetPasswordPage = lazy(() => import("../pages/public/PasswordResetPages.tsx"), "ResetPasswordPage");
+const VerifyEmailPage = lazy(() => import("../pages/public/VerifyEmailPage.tsx"), "VerifyEmailPage");
 const AccountSecurityPage = lazy(() => import("../pages/AccountSecurityPage.tsx"), "AccountSecurityPage");
 const SecurityIntelligencePage = lazy(() => import("../pages/admin/SecurityIntelligencePage.tsx"), "SecurityIntelligencePage");
 const RecoveryOversightPage = lazy(() => import("../pages/admin/RecoveryOversightPage.tsx"), "RecoveryOversightPage");
@@ -76,6 +77,7 @@ export const AppRoutes: React.FC = () => (
       <Route path="register" element={<RegisterPage />} />
       <Route path="forgot-password" element={<ForgotPasswordPage />} />
       <Route path="reset-password" element={<ResetPasswordPage />} />
+      <Route path="verify-email" element={<VerifyEmailPage />} />
 
       <Route element={<RoleGuard><AppShell /></RoleGuard>}>
         <Route path="account/security" element={<AccountSecurityPage />} />
