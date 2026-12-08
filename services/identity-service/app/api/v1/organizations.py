@@ -331,3 +331,97 @@ def decide_capability(capability_id: Annotated[str, Path(pattern=_CAP)], payload
                       ) -> CapabilityView:
     step_up.require(reviewer, step_up_token, action="trust-review.decide", resource=capability_id)
     return _cap(service.decide_capability(reviewer, capability_id, payload.decision, payload.note))
+
+
+# ------------------------------------------------------------------ P-03: the organization's own audit trail
+#: Events an organization's audit view can list. Each carries metadata.organizationId (OrganizationService).
+ORGANIZATION_EVENT_TYPES = (
+    "ORGANIZATION_APPLIED", "ORGANIZATION_DECIDED", "MEMBERSHIP_INVITED", "MEMBERSHIP_JOINED",
+    "MEMBERSHIP_CHANGED", "CAPABILITY_REQUESTED", "CAPABILITY_DECIDED",
+)
+#: The only detail keys shown; everything else in an event's metadata stays out of the response.
+_SHOWN_DETAILS = ("decision", "capability")
+_MAX_RANGE_DAYS = 366
+
+
+class OrgAuditActor(ApiModel):
+    kind: Literal["MEMBER", "FORMER_MEMBER", "PLATFORM", "UNKNOWN"]
+    reference: str | None = None
+    roles: list[str] = Field(default_factory=list)
+
+
+class OrgAuditEntry(ApiModel):
+    event_id: str
+    event_type: str
+    created_at: datetime
+    actor: OrgAuditActor
+    subject: OrgAuditActor | None = None
+    details: dict[str, str] = Field(default_factory=dict)
+
+
+class OrgAuditPage(ApiModel):
+    items: list[OrgAuditEntry]
+    page: int
+    page_size: int
+    has_more: bool
+    event_types: list[str]
+
+
+def _reference(organization_id: str, user_id: str) -> str:
+    """A short label that stays the same for one person within one organization; not the account id."""
+    from hashlib import sha256
+
+    return "m-" + sha256(f"{organization_id}:{user_id}".encode()).hexdigest()[:8]
+
+
+def _who(organization_id: str, user_id: str | None, members: dict[str, dict[str, Any]], decided: bool) -> OrgAuditActor:
+    member = members.get(user_id or "")
+    if member is not None:
+        kind = "FORMER_MEMBER" if member.get("status") == "REMOVED" else "MEMBER"
+        return OrgAuditActor(kind=kind, reference=_reference(organization_id, user_id or ""),
+                             roles=list(member.get("roles", [])))
+    return OrgAuditActor(kind="PLATFORM" if decided else "UNKNOWN")
+
+
+def _aware(value: datetime | None) -> datetime | None:
+    return value if value is None or value.tzinfo else value.replace(tzinfo=UTC)
+
+
+@router.get("/organizations/{organization_id}/audit", response_model=OrgAuditPage)
+def organization_audit(
+    organization_id: OrgId,
+    principal: Principal,
+    service: Service,
+    response: Response,
+    audit_events: AuditEventRepository = Depends(get_audit_event_repository),
+    event_type: Annotated[list[Literal[ORGANIZATION_EVENT_TYPES]] | None, Query(alias="eventType")] = None,  # type: ignore[valid-type]
+    since: Annotated[datetime | None, Query(alias="from")] = None,
+    until: Annotated[datetime | None, Query(alias="to")] = None,
+    page: Annotated[int, Query(ge=1, le=1000)] = 1,
+    page_size: Annotated[int, Query(alias="pageSize", ge=1, le=100)] = 25,
+) -> OrgAuditPage:
+    """Read-only. Tenant scope is decided here from the stored membership: a non-member gets 404, a member
+    without ``audit:read`` 403. Account ids, e-mail addresses and free-text notes are never returned."""
+    members = service.audit_scope(principal, organization_id)
+    since, until = _aware(since), _aware(until)
+    if since and until and (until <= since or (until - since).days > _MAX_RANGE_DAYS):
+        raise OrganizationError(f"Choose a date range of at most {_MAX_RANGE_DAYS} days, ending after it starts.")
+    types = tuple(AuditEventType(value) for value in (event_type or ORGANIZATION_EVENT_TYPES))
+    rows = audit_events.list_by_organization(
+        organization_id, event_types=types, since=since, until=until,
+        limit=page_size + 1, skip=(page - 1) * page_size,
+    )
+    items = []
+    for event in rows[:page_size]:
+        decided = event.event_type.value.endswith("_DECIDED")
+        subject = None
+        if event.subject_id and event.subject_id != organization_id and event.subject_id in members:
+            subject = _who(organization_id, event.subject_id, members, False)
+        items.append(OrgAuditEntry(
+            event_id=str(event.id), event_type=event.event_type.value, created_at=event.created_at,
+            actor=_who(organization_id, event.actor_id, members, decided), subject=subject,
+            details={key: str(event.metadata[key]) for key in _SHOWN_DETAILS if key in event.metadata},
+        ))
+    response.headers["Cache-Control"] = "no-store"
+    return OrgAuditPage(items=items, page=page, page_size=page_size, has_more=len(rows) > page_size,
+                        event_types=list(ORGANIZATION_EVENT_TYPES))

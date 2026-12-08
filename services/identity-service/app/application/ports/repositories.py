@@ -154,3 +154,14 @@ class AuditEventRepository(Protocol):
         limit: int = 100,
         skip: int = 0,
     ) -> tuple[AuditEvent, ...]: ...
+
+    def list_by_organization(
+        self,
+        organization_id: str,
+        *,
+        event_types: tuple[AuditEventType, ...] = (),
+        since: datetime | None = None,
+        until: datetime | None = None,
+        limit: int = 50,
+        skip: int = 0,
+    ) -> tuple[AuditEvent, ...]: ...

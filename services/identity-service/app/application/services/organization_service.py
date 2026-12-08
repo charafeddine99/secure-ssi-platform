@@ -248,6 +248,12 @@ class OrganizationService:
         return [m for m in self._db[MEMBERSHIPS].find({"organizationId": organization_id})
                 if m["status"] != MembershipStatus.REMOVED.value]
 
+    def audit_scope(self, principal: AuthenticatedPrincipal, organization_id: str) -> dict[str, dict[str, Any]]:
+        """Check ``audit:read`` in this organization; answer its memberships (also removed ones) by user id,
+        so the audit view can label actors without showing their account ids."""
+        self.access(principal, organization_id, OrgPermission.AUDIT_READ)
+        return {m["userId"]: m for m in self._db[MEMBERSHIPS].find({"organizationId": organization_id})}
+
     def set_roles(self, principal: AuthenticatedPrincipal, organization_id: str, membership_id: str,
                   roles: list[str]) -> dict[str, Any]:
         self.access(principal, organization_id, OrgPermission.MEMBERSHIP_ROLES_ASSIGN)

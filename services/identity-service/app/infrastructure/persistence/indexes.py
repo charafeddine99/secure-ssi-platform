@@ -113,6 +113,12 @@ AUDIT_EVENT_INDEXES = (
         [("eventType", ASCENDING), ("createdAt", DESCENDING)],
         name="ix_audit_events_type_created_at",
     ),
+    # P-03: an organization's own audit view reads only events tagged with its id.
+    IndexModel(
+        [("metadata.organizationId", ASCENDING), ("createdAt", DESCENDING)],
+        partialFilterExpression={"metadata.organizationId": {"$exists": True}},
+        name="ix_audit_events_organization_created_at",
+    ),
 )
 
 STATUS_LIST_ENTRY_INDEXES = (

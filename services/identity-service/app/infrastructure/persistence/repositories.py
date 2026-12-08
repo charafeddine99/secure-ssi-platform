@@ -484,6 +484,40 @@ class MongoAuditEventRepository:
         except PyMongoError as error:
             raise _unavailable("scoped audit event listing") from error
 
+    def list_by_organization(
+        self,
+        organization_id: str,
+        *,
+        event_types: tuple[AuditEventType, ...] = (),
+        since: datetime | None = None,
+        until: datetime | None = None,
+        limit: int = 50,
+        skip: int = 0,
+    ) -> tuple[AuditEvent, ...]:
+        """Events tagged with one organization, newest first. The id is an exact match, never a pattern."""
+        if not isinstance(organization_id, str) or not organization_id:
+            return ()
+        if not 0 <= skip <= 100_000:
+            raise ValueError("Audit list offset must be between 0 and 100000.")
+        query: dict[str, Any] = {"metadata.organizationId": organization_id}
+        if event_types:
+            query["eventType"] = {"$in": [event_type.value for event_type in event_types]}
+        window: dict[str, Any] = {}
+        if since is not None:
+            window["$gte"] = since
+        if until is not None:
+            window["$lt"] = until
+        if window:
+            query["createdAt"] = window
+        try:
+            cursor = self._collection.find(query).sort("createdAt", DESCENDING)
+            if skip:
+                cursor = cursor.skip(skip)
+            cursor = cursor.limit(_bounded_limit(limit))
+            return tuple(AuditEventDocumentMapper.from_document(document) for document in cursor)
+        except PyMongoError as error:
+            raise _unavailable("organization audit event listing") from error
+
 
 class MongoRevocationRepository:
     def __init__(
