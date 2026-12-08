@@ -191,11 +191,15 @@ def confirm_totp_enrollment(
     notifier: SecurityNotifier = Depends(get_security_notifier),
     dispatcher: Any = Depends(get_notification_dispatcher),
 ) -> MfaStatusResponse:
+    # A confirmed app stays confirmed while its replacement is pending (begin_enrollment).
+    replacing = bool(service.status(principal.id)["enrolled"])
     service.confirm_enrollment(principal, code=payload.code)
     record_account_security_event(
         audit_events, AuditEventType.AUTHENTICATOR_BOUND, principal.id, method="totp"
     )
-    dispatcher.submit(notifier.notify, principal.id, NoticeKind.TOTP_ADDED)
+    dispatcher.submit(
+        notifier.notify, principal.id, NoticeKind.TOTP_REPLACED if replacing else NoticeKind.TOTP_ADDED
+    )
     return MfaStatusResponse(**service.status(principal.id))
 
 

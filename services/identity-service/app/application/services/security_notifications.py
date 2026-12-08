@@ -36,6 +36,7 @@ class NoticeKind(StrEnum):
     PASSWORD_RESET_COMPLETED = "PASSWORD_RESET_COMPLETED"
     SECURITY_KEY_ADDED = "SECURITY_KEY_ADDED"
     TOTP_ADDED = "TOTP_ADDED"
+    TOTP_REPLACED = "TOTP_REPLACED"
     AUTHENTICATOR_REMOVED = "AUTHENTICATOR_REMOVED"
     RECOVERY_REQUESTED = "RECOVERY_REQUESTED"
     RECOVERY_COMPLETED = "RECOVERY_COMPLETED"
@@ -80,6 +81,11 @@ TEMPLATES: dict[NoticeKind, tuple[str, str]] = {
     NoticeKind.TOTP_ADDED: (
         "An authenticator app was set up on your Secure SSI account",
         "An authenticator app for one-time codes was set up on your Secure SSI account." + _NOT_YOU,
+    ),
+    NoticeKind.TOTP_REPLACED: (
+        "The authenticator app on your Secure SSI account was replaced",
+        "The authenticator app for one-time codes on your Secure SSI account was replaced by a new one. Codes "
+        "from the previous app no longer work." + _NOT_YOU,
     ),
     NoticeKind.AUTHENTICATOR_REMOVED: (
         "A security key was removed from your Secure SSI account",
