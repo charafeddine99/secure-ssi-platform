@@ -130,6 +130,18 @@ class ReviewItem(ApiModel):
     authority_evidence: str
     official_contact: str
     intended_use: str
+    # Manual checks for this organization type; nothing is queried automatically.
+    entity_evidence_sources: list[str] = Field(default_factory=list)
+    representative_evidence_sources: list[str] = Field(default_factory=list)
+
+
+def _sources(organization_type: str) -> dict[str, tuple[str, ...]]:
+    from app.domain.organization import EVIDENCE_SOURCES, OrganizationType
+
+    try:
+        return EVIDENCE_SOURCES[OrganizationType(organization_type)]
+    except ValueError:
+        return EVIDENCE_SOURCES[OrganizationType.OTHER_INSTITUTION]
 
 
 def _org(row: dict[str, Any]) -> OrganizationView:
@@ -302,7 +314,9 @@ def organization_queue(reviewer: Reviewer, service: Service,
     return [ReviewItem(organization=_org(row), applicant_user_id=row["application"]["applicantUserId"],
                        applicant_title=row["application"]["applicantTitle"],
                        authority_evidence=row["application"]["authorityEvidence"],
-                       official_contact=row["officialContact"], intended_use=row["application"]["intendedUse"])
+                       official_contact=row["officialContact"], intended_use=row["application"]["intendedUse"],
+                       entity_evidence_sources=list(_sources(row["organizationType"])["entity"]),
+                       representative_evidence_sources=list(_sources(row["organizationType"])["representative"]))
             for row in service.review_queue(state)]
 
 

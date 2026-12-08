@@ -27,6 +27,42 @@ class OrganizationType(StrEnum):
     OTHER_INSTITUTION = "OTHER_INSTITUTION"
 
 
+#: Where a trust reviewer checks, by hand, (1) that the organization exists and (2) that the applicant may act
+#: for it. No registry is queried automatically: there is no API access to these sources, and none is pretended.
+EVIDENCE_SOURCES: dict[OrganizationType, dict[str, tuple[str, ...]]] = {
+    OrganizationType.UNIVERSITY: {
+        "entity": ("YÖK university list (yok.gov.tr)", "Founding law or decree in the Resmî Gazete"),
+        "representative": ("Letter of authority signed by the rector or secretary general",
+                           "Confirmation through the university's official e-mail domain or KEP address"),
+    },
+    OrganizationType.COMPANY: {
+        "entity": ("MERSİS record (mersis.gtb.gov.tr)", "Türkiye Ticaret Sicili Gazetesi entry"),
+        "representative": ("İmza sirküleri or signature declaration",
+                           "Board resolution or power of attorney naming the applicant"),
+    },
+    OrganizationType.GOVERNMENT: {
+        "entity": ("Founding law, decree or regulation (mevzuat.gov.tr)", "Official website under gov.tr"),
+        "representative": ("Official letter (EBYS/KEP) assigning the applicant",
+                           "Call-back through the institution's published switchboard"),
+    },
+    OrganizationType.NONPROFIT: {
+        "entity": ("Association register (DERBİS) or foundation register (VGM)", "Charter (tüzük / vakıf senedi)"),
+        "representative": ("Board decision naming the applicant", "Confirmation through the registered address"),
+    },
+    OrganizationType.CERTIFICATION_BODY: {
+        "entity": ("TÜRKAK accreditation record", "MERSİS or founding record of the legal person"),
+        "representative": ("Letter of authority from the accredited body's management",
+                           "Confirmation through the accreditation contact"),
+    },
+    OrganizationType.OTHER_INSTITUTION: {
+        "entity": ("The official register that applies to its legal form",),
+        "representative": ("A signed letter of authority, confirmed through an independent official channel",),
+    },
+}
+#: An approval must say what was checked; a word or two is not evidence.
+MINIMUM_EVIDENCE_LENGTH = 10
+
+
 class OrganizationStatus(StrEnum):
     SUBMITTED = "SUBMITTED"  # applied, waiting for a trust reviewer
     ACTIVE = "ACTIVE"  # entity and applicant's authority verified and approved

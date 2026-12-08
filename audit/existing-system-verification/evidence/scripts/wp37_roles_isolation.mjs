@@ -40,7 +40,7 @@ const OFFER = { credentialConfigurationIds: ["UniversityAffiliationCredential"],
 const REQUEST = { purpose: "WP-37 check", requestedCredentialTypes: ["UniversityAffiliationCredential"], requestedFields: ["affiliation"], ttlSeconds: 600 };
 const application = (name, type = "UNIVERSITY") => ({ legalName: name, organizationType: type, jurisdiction: "TR", registrationReference: "synthetic",
   officialContact: "registrar (synthetic)", applicantTitle: "Registrar", authorityEvidence: "letter (synthetic)", requestedCapabilities: ["ISSUER", "VERIFIER"], intendedUse: "tests" });
-const approve = { decision: "APPROVE", entityVerified: true, entityEvidence: "synthetic", representativeVerified: true, representativeEvidence: "synthetic", note: "approved" };
+const approve = { decision: "APPROVE", entityVerified: true, entityEvidence: "synthetic check (WP-37 test)", representativeVerified: true, representativeEvidence: "synthetic check (WP-37 test)", note: "approved" };
 const decideOrg = async (org, body) => as.rev("POST", `${ID}/trust-review/organizations/${org}/decision`, body, await stepUp(as.rev, "trust-review.decide", org));
 const decideCap = async (cap, decision) => as.rev("POST", `${ID}/trust-review/capabilities/${cap}/decision`, { decision, note: "reviewed" }, await stepUp(as.rev, "trust-review.decide", cap));
 const invite = (admin, org, member, roles) => admin("POST", `${ID}/organizations/${org}/invitations`, { email: email(member), roles });

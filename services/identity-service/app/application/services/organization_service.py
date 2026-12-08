@@ -32,6 +32,7 @@ from app.domain.auth import AuthenticatedPrincipal
 from app.domain.permissions import PLATFORM_ROLES
 from app.domain.organization import (
     CAPABILITY_FOR_PERMISSION,
+    MINIMUM_EVIDENCE_LENGTH,
     CapabilityStatus,
     CapabilityType,
     InvitationInvalidError,
@@ -409,6 +410,10 @@ class OrganizationService:
             raise OrganizationStateError(f"Cannot {decision.lower()} an organization that is {organization['status'].lower()}.")
         if decision == "APPROVE" and not (entity_verified and representative_verified):
             raise OrganizationStateError("Approval needs both the organization and the applicant's authority verified.")
+        if decision == "APPROVE" and min(len(entity_evidence.strip()), len(representative_evidence.strip())) < (
+            MINIMUM_EVIDENCE_LENGTH
+        ):
+            raise OrganizationStateError("Approval needs the evidence checked for both: which source, and what it showed.")
         new_status = allowed[decision][1]
         now = self._now()
         review = {"decision": decision, "entityVerified": entity_verified, "entityEvidence": entity_evidence.strip(),

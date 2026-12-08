@@ -56,8 +56,8 @@ class Platform:
             admin, legal_name=name, organization_type="UNIVERSITY", jurisdiction="TR", registration_reference=None,
             official_domain=None, website=None, official_contact="official line", applicant_title="Registrar",
             authority_evidence="authorization letter", requested_capabilities=["ISSUER"], intended_use="diplomas")["_id"]
-        self.service.decide_organization(REVIEWER, org, "APPROVE", entity_verified=True, entity_evidence="list",
-                                         representative_verified=True, representative_evidence="phone", note="ok")
+        self.service.decide_organization(REVIEWER, org, "APPROVE", entity_verified=True, entity_evidence="official register entry",
+                                         representative_verified=True, representative_evidence="confirmed by phone call", note="ok")
         if issuer_did:
             self.approve(self.service.request_capability(admin, org, "ISSUER", credential_types=["UniversityDegree"],
                                                          purpose="diplomas", issuer_did=issuer_did)["_id"])
