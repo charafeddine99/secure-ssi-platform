@@ -10,6 +10,13 @@ class Role(StrEnum):
     ISSUER = "issuer"
     VERIFIER = "verifier"
     HOLDER = "holder"
+    # P-02 platform duties. ADMIN stays the platform administrator; these two hold one duty each.
+    TRUST_REVIEWER = "trust_reviewer"
+    PLATFORM_AUDITOR = "platform_auditor"
+
+
+#: Platform staff. They run or oversee the platform and are never members of an organization on it.
+PLATFORM_ROLES = frozenset({Role.ADMIN, Role.TRUST_REVIEWER, Role.PLATFORM_AUDITOR})
 
 
 class Permission(StrEnum):
@@ -49,6 +56,8 @@ class Permission(StrEnum):
     TRUST_REGISTRY_WRITE = "trust-registry:write"
     # Platform trust review of organizations and their issuer/verifier capabilities.
     TRUST_REVIEW_DECIDE = "trust-review:decide"
+    # Read-only access to the platform audit trail. Nothing grants a write to audit records.
+    PLATFORM_AUDIT_READ = "platform-audit:read"
 
 
 _ROLE_PERMISSIONS = MappingProxyType(
@@ -69,6 +78,7 @@ _ROLE_PERMISSIONS = MappingProxyType(
                 Permission.TRUST_REGISTRY_READ,
                 Permission.TRUST_REGISTRY_WRITE,
                 Permission.TRUST_REVIEW_DECIDE,
+                Permission.PLATFORM_AUDIT_READ,
                 Permission.CREDENTIALS_VALIDATE,
                 Permission.CREDENTIALS_VERIFY,
                 Permission.PRESENTATIONS_READ,
@@ -77,6 +87,23 @@ _ROLE_PERMISSIONS = MappingProxyType(
                 Permission.WALLET_KEY_COMPROMISE,
                 Permission.WALLET_KEY_DESTROY,
                 Permission.WALLET_KEY_RECONCILE,
+            }
+        ),
+        # Reviews organization applications and capability requests; never for an organization it belongs
+        # to or applied for (OrganizationService._not_involved). No user, backup or key administration.
+        Role.TRUST_REVIEWER: frozenset(
+            {
+                Permission.AUTH_SELF_READ,
+                Permission.TRUST_REVIEW_DECIDE,
+                Permission.TRUST_REGISTRY_READ,
+            }
+        ),
+        # Reads the audit trail and the trust registry; changes nothing.
+        Role.PLATFORM_AUDITOR: frozenset(
+            {
+                Permission.AUTH_SELF_READ,
+                Permission.PLATFORM_AUDIT_READ,
+                Permission.TRUST_REGISTRY_READ,
             }
         ),
         Role.ISSUER: frozenset(

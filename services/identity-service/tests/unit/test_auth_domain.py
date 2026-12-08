@@ -18,6 +18,9 @@ def test_supported_roles_are_closed_enum_values() -> None:
         "holder",
         "issuer",
         "verifier",
+        # P-02 platform duties
+        "trust_reviewer",
+        "platform_auditor",
     }
 
 

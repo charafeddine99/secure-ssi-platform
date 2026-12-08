@@ -10,6 +10,10 @@ organizations is carried in the access token, so removing a membership takes eff
 Platform decisions (approving an organization or a capability) need the platform permission
 ``trust-review:decide``, and the reviewer may not be a member or the applicant of that organization:
 nobody approves their own organization or capability.
+
+Platform staff (administrators, trust reviewers, platform auditors) never belong to an organization: they
+cannot apply for one or accept an organization invitation, so an organization admin is never also platform
+staff and cannot approve its own organization or capabilities from the platform side (P-02).
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ from urllib.parse import urlsplit
 from pymongo import ASCENDING, IndexModel
 
 from app.domain.auth import AuthenticatedPrincipal
+from app.domain.permissions import PLATFORM_ROLES
 from app.domain.organization import (
     CAPABILITY_FOR_PERMISSION,
     CapabilityStatus,
@@ -119,6 +124,7 @@ class OrganizationService:
               website: str | None, official_contact: str, applicant_title: str, authority_evidence: str,
               requested_capabilities: list[str], intended_use: str) -> dict[str, Any]:
         """Any signed-in person may apply on behalf of an organization; nothing is active until reviewed."""
+        _not_platform_staff(principal)
         now = self._now()
         organization = {
             "_id": "org_" + secrets.token_urlsafe(12),
@@ -307,6 +313,7 @@ class OrganizationService:
             raise OrganizationNotFoundError("Open invitation not found.")
 
     def accept_invitation(self, principal: AuthenticatedPrincipal, code: str) -> dict[str, Any]:
+        _not_platform_staff(principal)
         now = self._now()
         invitation = self._db[INVITATIONS].find_one({"codeHash": _digest(code)})
         if (
@@ -470,3 +477,10 @@ class OrganizationService:
 
     def _now(self) -> datetime:
         return self._clock().astimezone(UTC)
+
+
+def _not_platform_staff(principal: AuthenticatedPrincipal) -> None:
+    if PLATFORM_ROLES.intersection(principal.roles):
+        raise OrganizationForbiddenError(
+            "Platform staff accounts cannot belong to an organization. Use a personal account for that."
+        )

@@ -102,8 +102,13 @@ class OnboardingDecision(ApiModel):
     note: str = Field(min_length=3, max_length=500)
 
 
+#: Platform roles an invitation can grant (P-02). Organization roles come from organization invitations.
+InvitedRole = Literal["admin", "trust_reviewer", "platform_auditor"]
+
+
 class InviteRequest(ApiModel):
     email: str = Field(pattern=_EMAIL, max_length=254)
+    role: InvitedRole = "admin"
 
 
 class InviteResponse(ApiModel):
@@ -133,12 +138,15 @@ def _digest(code: str) -> str:
     return sha256(code.encode()).hexdigest()
 
 
-def _audit(events: AuditEventRepository, event_type: AuditEventType, subject: str, actor: str | None) -> None:
+def _audit(
+    events: AuditEventRepository, event_type: AuditEventType, subject: str, actor: str | None,
+    metadata: dict[str, Any] | None = None,
+) -> None:
     now = datetime.now(UTC)
     try:
         events.append(AuditEvent(
             id=new_object_id(), event_type=event_type, subject_id=subject, actor_id=actor,
-            correlation_id=None, metadata={}, created_at=now, updated_at=now, version=1,
+            correlation_id=None, metadata=metadata or {}, created_at=now, updated_at=now, version=1,
         ))
     except Exception as error:
         _LOGGER.warning("Account audit event was not written (%s)", type(error).__name__)
@@ -185,14 +193,17 @@ def register_account(
     # Always hash, so a known address does not answer faster.
     password_hash = hasher.hash_password(payload.password)
     database = manager.database
+    granted = Role(payload.role)
     if payload.role == "admin":
         now = datetime.now(UTC)
-        claimed = database[INVITATIONS_COLLECTION].update_one(
+        claimed = database[INVITATIONS_COLLECTION].find_one_and_update(
             {"_id": _digest(payload.invitation_code or ""), "email": email, "usedAt": None, "expiresAt": {"$gte": now}},
             {"$set": {"usedAt": now}},
         )
-        if not claimed.matched_count:
+        if claimed is None:
             raise HTTPException(status.HTTP_403_FORBIDDEN, detail="This invitation is not valid.")
+        # The invitation decides the platform role; invitations made before P-02 carry none and mean admin.
+        granted = Role(claimed.get("role") or Role.ADMIN.value)
     response = RegisterResponse(
         message=(_CONFIRM_MESSAGES if verification.required else _MESSAGES)[payload.role]
     )
@@ -201,7 +212,7 @@ def register_account(
     enabled = payload.role in ("holder", "admin")
     user = PersistedUser(
         id=new_object_id(), username=email, display_name=payload.display_name.strip(),
-        roles=(Role(payload.role),), enabled=enabled, password_hash=password_hash,
+        roles=(granted,), enabled=enabled, password_hash=password_hash,
     )
     try:
         users.add(user)
@@ -302,7 +313,7 @@ def invite_administrator(
     expires = datetime.now(UTC) + INVITATION_LIFETIME
     manager.database[INVITATIONS_COLLECTION].insert_one({
         "_id": _digest(code), "email": email, "invitedBy": principal.id,
-        "expiresAt": expires, "usedAt": None, "createdAt": datetime.now(UTC),
+        "expiresAt": expires, "usedAt": None, "createdAt": datetime.now(UTC), "role": payload.role,
     })
-    _audit(audit_events, AuditEventType.ADMIN_INVITED, _digest(email), principal.id)
+    _audit(audit_events, AuditEventType.ADMIN_INVITED, _digest(email), principal.id, {"role": payload.role})
     return InviteResponse(invitation_code=code, expires_at=expires)

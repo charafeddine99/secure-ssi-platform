@@ -122,8 +122,13 @@ def test_only_platform_reviewers_decide_and_never_for_their_own_organization(wor
     assert world.as_(ALICE).post(f"/api/v1/trust-review/organizations/{org}/decision", json=APPROVE).status_code == 403
     assert world.as_(ALICE).get("/api/v1/trust-review/organizations").status_code == 403
     admin_applicant = person("f" * 24, "admin@uni.example", Role.ADMIN)
-    own = world.as_(admin_applicant).post("/api/v1/organizations/applications", json=APPLICATION).json()["organizationId"]
-    refused = world.as_(admin_applicant).post(f"/api/v1/trust-review/organizations/{own}/decision", json=APPROVE)
+    # P-02: platform staff cannot apply at all ...
+    blocked = world.as_(admin_applicant).post("/api/v1/organizations/applications", json=APPLICATION)
+    assert blocked.status_code == 403 and blocked.json()["error"]["code"] == "ORGANIZATION_PERMISSION_DENIED"
+    # ... and an application made before P-02 still cannot be approved by its own applicant.
+    world.service._db["organizations"].update_one(
+        {"_id": org}, {"$set": {"application.applicantUserId": admin_applicant.id}})
+    refused = world.as_(admin_applicant).post(f"/api/v1/trust-review/organizations/{org}/decision", json=APPROVE)
     assert refused.status_code == 403 and refused.json()["error"]["code"] == "ORGANIZATION_PERMISSION_DENIED"
 
 
@@ -196,7 +201,12 @@ def test_capabilities_are_approved_by_the_platform_not_by_the_organization(world
 def test_member_and_admin_of_a_reviewed_organization_cannot_review_it(world: World) -> None:
     org = world.active_org()
     staff_reviewer = person("9" * 24, "it@uni.example", Role.ADMIN)
-    world.invite_and_join(org, ALICE, staff_reviewer, ["ORG_AUDITOR"])
+    # P-02: platform staff cannot join; a membership from before P-02 still blocks the review.
+    made = world.as_(ALICE).post(f"/api/v1/organizations/{org}/invitations", json={"email": staff_reviewer.username, "roles": ["ORG_AUDITOR"]})
+    joined = world.as_(staff_reviewer).post("/api/v1/organization-invitations/accept", json={"invitationCode": made.json()["invitationCode"]})
+    assert joined.status_code == 403
+    world.service._db["organization_memberships"].insert_one({
+        "_id": "mem_legacy", "organizationId": org, "userId": staff_reviewer.id, "roles": ["ORG_AUDITOR"], "status": "ACTIVE"})
     cap = world.as_(ALICE).post(f"/api/v1/organizations/{org}/capabilities", json={
         "type": "ISSUER", "credentialTypes": ["UniversityDegree"], "purpose": "Diplomas"}).json()["capabilityId"]
     assert world.as_(staff_reviewer).post(f"/api/v1/trust-review/capabilities/{cap}/decision", json={"decision": "APPROVE", "note": "staff"}).status_code == 403

@@ -90,7 +90,7 @@ def _load_entries(
 @router.get("/audit/logs", response_model=AuditLogListResponse, operation_id="list_audit_logs")
 def list_audit_logs(
     audit_repo: Annotated[AuditEventRepository, Depends(get_audit_event_repository)],
-    _principal: Annotated[AuthenticatedPrincipal, Depends(require_permission(Permission.ADMIN_OPERATIONS_READ))],
+    _principal: Annotated[AuthenticatedPrincipal, Depends(require_permission(Permission.PLATFORM_AUDIT_READ))],
     event_type: str | None = Query(None, description="Filter by event type"),
     limit: int = Query(100, ge=1, le=500, description="Max logs to return"),
 ) -> AuditLogListResponse:
@@ -101,7 +101,7 @@ def list_audit_logs(
 @router.get("/audit_logs", response_model=AuditLogListResponse, operation_id="list_audit_logs_legacy_alias", include_in_schema=False)
 def list_audit_logs_alias(
     audit_repo: Annotated[AuditEventRepository, Depends(get_audit_event_repository)],
-    _principal: Annotated[AuthenticatedPrincipal, Depends(require_permission(Permission.ADMIN_OPERATIONS_READ))],
+    _principal: Annotated[AuthenticatedPrincipal, Depends(require_permission(Permission.PLATFORM_AUDIT_READ))],
     event_type: str | None = Query(None, description="Filter by event type"),
     limit: int = Query(100, ge=1, le=500, description="Max logs to return"),
 ) -> AuditLogListResponse:
@@ -123,7 +123,7 @@ class AuditIntegrityResponse(BaseModel):
 @router.get("/audit/integrity", response_model=AuditIntegrityResponse)
 def get_audit_integrity(
     audit_repo: Annotated[AuditEventRepository, Depends(get_audit_event_repository)],
-    _principal: Annotated[AuthenticatedPrincipal, Depends(require_permission(Permission.ADMIN_OPERATIONS_READ))],
+    _principal: Annotated[AuthenticatedPrincipal, Depends(require_permission(Permission.PLATFORM_AUDIT_READ))],
 ) -> AuditIntegrityResponse:
     report = audit_repo.verify_chain()
     return AuditIntegrityResponse(
@@ -137,7 +137,7 @@ def get_audit_integrity(
 @router.get("/audit/stats")
 def get_audit_stats(
     audit_repo: Annotated[AuditEventRepository, Depends(get_audit_event_repository)],
-    _principal: Annotated[AuthenticatedPrincipal, Depends(require_permission(Permission.ADMIN_OPERATIONS_READ))],
+    _principal: Annotated[AuthenticatedPrincipal, Depends(require_permission(Permission.PLATFORM_AUDIT_READ))],
 ) -> dict[str, Any]:
     logs = _load_entries(audit_repo, None, 200)
     type_counts: dict[str, int] = {}
