@@ -512,6 +512,7 @@ def test_index_manager_creates_stable_named_indexes() -> None:
         "ix_presentation_challenges_expires_at",
         "ix_presentation_challenges_status_expires",
         "ix_presentation_challenges_issuer_created_at",
+        "ttl_presentation_challenges_unused",
     }
     assert next(
         index

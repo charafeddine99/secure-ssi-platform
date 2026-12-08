@@ -248,6 +248,13 @@ PRESENTATION_CHALLENGE_INDEXES = (
         [("issuedBy", ASCENDING), ("issuedAt", DESCENDING)],
         name="ix_presentation_challenges_issuer_created_at",
     ),
+    # Unused challenges only: purgeAfter is expiry + one day, and null once consumed (TTL skips it).
+    # Records written before this index have no purgeAfter and are left as they are.
+    IndexModel(
+        [("purgeAfter", ASCENDING)],
+        expireAfterSeconds=0,
+        name="ttl_presentation_challenges_unused",
+    ),
 )
 
 MANAGED_KEY_INDEXES = (

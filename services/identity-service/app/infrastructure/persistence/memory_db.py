@@ -140,23 +140,26 @@ class MemoryCollection:
     def update_one(
         self, filters: dict[str, Any], update: dict[str, Any], upsert: bool = False
     ) -> _WriteResult:
-        for document in self.documents:
-            if _matches(document, filters):
-                for field, value in update.get("$set", {}).items():
-                    _set_path(document, field, deepcopy(value))
-                for field, increment in update.get("$inc", {}).items():
-                    _set_path(document, field, _get_path(document, field) + increment)
+        # Match and write under one lock, like MongoDB's single-document atomicity: two
+        # conditional updates (e.g. consuming a challenge) cannot both match the same state.
+        with self._lock:
+            for document in self.documents:
+                if _matches(document, filters):
+                    for field, value in update.get("$set", {}).items():
+                        _set_path(document, field, deepcopy(value))
+                    for field, increment in update.get("$inc", {}).items():
+                        _set_path(document, field, _get_path(document, field) + increment)
+                    return _WriteResult(matched_count=1)
+            if upsert:
+                new_doc = deepcopy(update.get("$set", {}))
+                for k, v in filters.items():
+                    if k not in new_doc:
+                        new_doc[k] = deepcopy(v)
+                if "_id" not in new_doc:
+                    new_doc["_id"] = str(len(self.documents) + 1)
+                self.documents.append(new_doc)
                 return _WriteResult(matched_count=1)
-        if upsert:
-            new_doc = deepcopy(update.get("$set", {}))
-            for k, v in filters.items():
-                if k not in new_doc:
-                    new_doc[k] = deepcopy(v)
-            if "_id" not in new_doc:
-                new_doc["_id"] = str(len(self.documents) + 1)
-            self.documents.append(new_doc)
-            return _WriteResult(matched_count=1)
-        return _WriteResult(matched_count=0)
+            return _WriteResult(matched_count=0)
 
     def find_one_and_update(
         self,

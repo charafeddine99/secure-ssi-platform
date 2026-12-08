@@ -304,6 +304,8 @@ class MongoPresentationChallengeRepository:
                     "$set": {
                         "status": ChallengeStatus.CONSUMED.value,
                         "consumedAt": consumed_at,
+                        # kept as evidence for later verification: no longer purged
+                        "purgeAfter": None,
                     },
                     "$inc": {"version": 1},
                 },
