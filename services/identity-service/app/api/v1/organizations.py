@@ -21,10 +21,13 @@ from app.api.v1.dependencies import (
     get_current_principal,
     get_mongo_connection_manager,
     get_step_up_service,
+    get_trust_registry_service,
     require_permission,
 )
 from app.application.ports.repositories import AuditEventRepository
+from app.application.services.governance_trust_bridge import GovernanceTrustBridge
 from app.application.services.oid4vci_service import CREDENTIAL_PROFILE_METADATA
+from app.application.services.trust_registry_service import TrustRegistryService
 from app.application.services.organization_service import OrganizationService, SigningCheck
 from app.application.services.step_up_service import StepUpService
 from app.config.environment_policy import is_production_like
@@ -346,12 +349,14 @@ def organization_queue(reviewer: Reviewer, service: Service,
 @router.post("/trust-review/organizations/{organization_id}/decision", response_model=OrganizationView)
 def decide_organization(organization_id: OrgId, payload: OrganizationDecision, reviewer: Reviewer,
                         service: Service, step_up: StepUpService = Depends(get_step_up_service),
+                        registry: TrustRegistryService = Depends(get_trust_registry_service),
                         step_up_token: Annotated[str | None, Header(alias="X-Step-Up-Token")] = None,
                         ) -> OrganizationView:
     step_up.require(reviewer, step_up_token, action="trust-review.decide", resource=organization_id)
     data = payload.model_dump(by_alias=False)
     decision = data.pop("decision")
-    return _org(service.decide_organization(reviewer, organization_id, decision, **data))
+    return _org(service.decide_organization(reviewer, organization_id, decision, **data,
+                                            trust_hook=GovernanceTrustBridge(registry)))
 
 
 @router.get("/trust-review/capabilities", response_model=list[CapabilityView])
@@ -364,10 +369,108 @@ def capability_queue(reviewer: Reviewer, service: Service,
 @router.post("/trust-review/capabilities/{capability_id}/decision", response_model=CapabilityView)
 def decide_capability(capability_id: Annotated[str, Path(pattern=_CAP)], payload: CapabilityDecision,
                       reviewer: Reviewer, service: Service, step_up: StepUpService = Depends(get_step_up_service),
+                      registry: TrustRegistryService = Depends(get_trust_registry_service),
                       step_up_token: Annotated[str | None, Header(alias="X-Step-Up-Token")] = None,
                       ) -> CapabilityView:
     step_up.require(reviewer, step_up_token, action="trust-review.decide", resource=capability_id)
-    return _cap(service.decide_capability(reviewer, capability_id, payload.decision, payload.note), service)
+    return _cap(service.decide_capability(reviewer, capability_id, payload.decision, payload.note,
+                                          trust_hook=GovernanceTrustBridge(registry)), service)
+
+
+# ------------------------------------------------------------------ TASK 20: governance view of the registry
+class RegistryHistoryEntry(ApiModel):
+    status: str
+    at: datetime
+
+
+class EvidenceReference(ApiModel):
+    """Which kinds of source the reviewer was pointed to and whether both checks were recorded. The evidence
+    notes themselves stay with trust review: they may name people."""
+
+    entity_sources: list[str]
+    representative_sources: list[str]
+    entity_verified: bool
+    representative_verified: bool
+    decided_at: datetime | None
+
+
+class RegistryIssuer(ApiModel):
+    capability_id: str
+    issuer_did: str | None
+    status: str
+    credential_types: list[str]
+    registry_status: str  # the trust registry record verification uses: active, suspended, revoked or NONE
+    history: list[RegistryHistoryEntry]
+
+
+class RegistryVerifier(ApiModel):
+    capability_id: str
+    client_id: str | None
+    status: str
+    credential_types: list[str]
+    requested_claims: list[str]
+    redirect_uris: list[str]
+    history: list[RegistryHistoryEntry]
+
+
+class RegistryOrganization(ApiModel):
+    organization_id: str
+    legal_name: str
+    organization_type: str
+    jurisdiction: str
+    status: str
+    evidence: EvidenceReference
+    history: list[RegistryHistoryEntry]
+    issuers: list[RegistryIssuer]
+    verifiers: list[RegistryVerifier]
+
+
+def _history(row: dict[str, Any]) -> list[RegistryHistoryEntry]:
+    # Who decided stays out: the audit trail has it for those allowed to read it.
+    return [RegistryHistoryEntry(status=h["status"], at=h["at"]) for h in row.get("history", [])]
+
+
+@router.get("/trust-registry/organizations", response_model=list[RegistryOrganization])
+def governance_registry(
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_permission(Permission.TRUST_REGISTRY_READ))],
+    service: Service, registry: TrustRegistryService = Depends(get_trust_registry_service),
+) -> list[RegistryOrganization]:
+    """Verified organizations, their issuer and verifier capabilities, trust state and approval history.
+
+    Read-only. Extensible: each entry maps onto an OpenID Federation entity statement later; nothing here
+    needs that yet.
+    """
+    answer = []
+    for organization, capabilities in service.registry_entries():
+        review = organization.get("review") or {}
+        sources = _sources(organization["organizationType"])
+        issuers, verifiers = [], []
+        for cap in capabilities:
+            details = cap.get("details") or {}
+            if cap["type"] == "ISSUER":
+                did = details.get("issuerDid")
+                record = registry.get_trust_record(did) if isinstance(did, str) and did else None
+                issuers.append(RegistryIssuer(
+                    capability_id=cap["_id"], issuer_did=did, status=cap["status"],
+                    credential_types=details.get("credentialTypes", []),
+                    registry_status=record.trust_status.value if record else "NONE", history=_history(cap)))
+            else:
+                verifiers.append(RegistryVerifier(
+                    capability_id=cap["_id"], client_id=details.get("clientId"), status=cap["status"],
+                    credential_types=details.get("credentialTypes", []),
+                    requested_claims=details.get("requestedClaims") or [],
+                    redirect_uris=details.get("redirectUris") or [], history=_history(cap)))
+        answer.append(RegistryOrganization(
+            organization_id=organization["_id"], legal_name=organization["legalName"],
+            organization_type=organization["organizationType"], jurisdiction=organization["jurisdiction"],
+            status=organization["status"],
+            evidence=EvidenceReference(
+                entity_sources=list(sources["entity"]), representative_sources=list(sources["representative"]),
+                entity_verified=bool(review.get("entityVerified")),
+                representative_verified=bool(review.get("representativeVerified")),
+                decided_at=review.get("decidedAt")),
+            history=_history(organization), issuers=issuers, verifiers=verifiers))
+    return answer
 
 
 # ------------------------------------------------------------------ P-03: the organization's own audit trail

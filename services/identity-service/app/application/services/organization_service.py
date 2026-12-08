@@ -74,6 +74,9 @@ Recorder = Callable[[str, str, str, dict[str, str]], None]
 #: Answers only "does the platform's key management serve a signing key for this DID?". It never returns or
 #: moves key material; the private key stays in the KMS / key provider (TASK 17).
 SigningCheck = Callable[[str], bool]
+#: Applies an issuer capability's new state to the trust registry (TASK 20, GovernanceTrustBridge).
+TrustHook = Callable[[dict[str, Any], dict[str, Any], str], str]
+_TRUST_REMOVING = {"SUSPENDED", "REVOKED"}
 
 
 def _digest(code: str) -> str:
@@ -425,9 +428,17 @@ class OrganizationService:
     def capability_queue(self, status: str) -> list[dict[str, Any]]:
         return list(self._db[CAPABILITIES].find({"status": CapabilityStatus(status).value}).sort("createdAt", 1).limit(200))
 
+    def registry_entries(self) -> list[tuple[dict[str, Any], list[dict[str, Any]]]]:
+        """Organizations that passed trust review (also suspended or revoked ones) with their capabilities."""
+        organizations = list(self._db[ORGANIZATIONS].find(
+            {"status": {"$in": ["ACTIVE", "SUSPENDED", "REVOKED"]}}).sort("createdAt", 1).limit(500))
+        return [(organization, list(self._db[CAPABILITIES].find({"organizationId": organization["_id"]})))
+                for organization in organizations]
+
     def decide_organization(self, reviewer: AuthenticatedPrincipal, organization_id: str, decision: str, *,
                             entity_verified: bool, entity_evidence: str, representative_verified: bool,
-                            representative_evidence: str, note: str) -> dict[str, Any]:
+                            representative_evidence: str, note: str,
+                            trust_hook: TrustHook | None = None) -> dict[str, Any]:
         """Two separate checks: does the organization exist, and may the applicant act for it."""
         organization = self._db[ORGANIZATIONS].find_one({"_id": organization_id})
         if organization is None:
@@ -452,6 +463,14 @@ class OrganizationService:
                   "representativeVerified": representative_verified,
                   "representativeEvidence": representative_evidence.strip(), "note": note.strip(),
                   "reviewerId": reviewer.id, "decidedAt": now}
+        # Only capabilities that held trust follow the organization; a rejection changes no trust.
+        issuers = (list(self._db[CAPABILITIES].find({"organizationId": organization_id, "type": "ISSUER",
+                                                     "status": {"$in": ["ACTIVE", "SUSPENDED"]}}))
+                   if trust_hook is not None and decision != "REJECT" else [])
+        after = {**organization, "status": new_status}
+        if new_status in _TRUST_REMOVING:  # remove trust first: a failure here stores nothing
+            for capability in issuers:
+                trust_hook(capability, after, reviewer.id)
         result = self._db[ORGANIZATIONS].update_one(
             {"_id": organization_id, "status": organization["status"]},
             {"$set": {"status": new_status, "review": review, "updatedAt": now,
@@ -463,12 +482,15 @@ class OrganizationService:
             self._db[MEMBERSHIPS].update_one(
                 {"organizationId": organization_id, "userId": applicant, "status": MembershipStatus.PENDING.value},
                 {"$set": {"status": MembershipStatus.ACTIVE.value, "acceptedAt": now}})
+        if new_status not in _TRUST_REMOVING:  # grant trust only once the decision is stored
+            for capability in issuers:
+                trust_hook(capability, after, reviewer.id)
         self._record("ORGANIZATION_DECIDED", organization_id, reviewer.id,
                      {"organizationId": organization_id, "decision": decision})
         return {**organization, "status": new_status, "review": review}
 
     def decide_capability(self, reviewer: AuthenticatedPrincipal, capability_id: str, decision: str,
-                          note: str) -> dict[str, Any]:
+                          note: str, trust_hook: TrustHook | None = None) -> dict[str, Any]:
         capability = self._db[CAPABILITIES].find_one({"_id": capability_id})
         if capability is None:
             raise OrganizationNotFoundError("Capability not found.")
@@ -485,12 +507,18 @@ class OrganizationService:
             self._require_unique_identity(capability)
         new_status = allowed[decision][1]
         now = self._now()
+        if decision == "REJECT":
+            trust_hook = None  # rejecting a request changes no trust
+        if trust_hook is not None and new_status in _TRUST_REMOVING:  # remove trust before storing
+            trust_hook({**capability, "status": new_status}, organization or {}, reviewer.id)
         result = self._db[CAPABILITIES].update_one(
             {"_id": capability_id, "status": capability["status"]},
             {"$set": {"status": new_status, "decisionNote": note.strip(), "decidedBy": reviewer.id, "updatedAt": now,
                       "history": [*capability.get("history", []), {"status": new_status, "by": reviewer.id, "at": now}]}})
         if result.matched_count != 1:
             raise OrganizationStateError("The capability changed meanwhile. Reload and try again.")
+        if trust_hook is not None and new_status not in _TRUST_REMOVING:  # grant trust after storing
+            trust_hook({**capability, "status": new_status}, organization or {}, reviewer.id)
         self._record("CAPABILITY_DECIDED", capability["organizationId"], reviewer.id,
                      {"organizationId": capability["organizationId"], "capability": capability["type"],
                       "decision": decision})
