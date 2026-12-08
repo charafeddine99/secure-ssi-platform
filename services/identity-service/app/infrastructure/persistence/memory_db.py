@@ -161,6 +161,17 @@ class MemoryCollection:
                 return _WriteResult(matched_count=1)
             return _WriteResult(matched_count=0)
 
+    def update_many(self, filters: dict[str, Any], update: dict[str, Any]) -> _WriteResult:
+        """$set on every matching document under one lock ($inc and upsert are not needed here)."""
+        with self._lock:
+            matched = 0
+            for document in self.documents:
+                if _matches(document, filters):
+                    for field, value in update.get("$set", {}).items():
+                        _set_path(document, field, deepcopy(value))
+                    matched += 1
+            return _WriteResult(matched_count=matched)
+
     def find_one_and_update(
         self,
         filters: dict[str, Any],

@@ -273,6 +273,8 @@ class OrganizationService:
             self._keep_an_admin(organization_id, membership_id)
         self._db[MEMBERSHIPS].update_one({"_id": membership_id, "organizationId": organization_id},
                                          {"$set": {"roles": chosen, "updatedAt": self._now()}})
+        if OrgPermission.MEMBERSHIP_INVITE not in permissions_for(chosen):
+            self._withdraw_invitations_of(organization_id, target["userId"], principal.id)
         self._record("MEMBERSHIP_CHANGED", target["userId"], principal.id, {"organizationId": organization_id})
         return {**target, "roles": chosen}
 
@@ -283,7 +285,15 @@ class OrganizationService:
             self._keep_an_admin(organization_id, membership_id)
         self._db[MEMBERSHIPS].update_one({"_id": membership_id, "organizationId": organization_id},
                                          {"$set": {"status": MembershipStatus.REMOVED.value, "updatedAt": self._now()}})
+        self._withdraw_invitations_of(organization_id, target["userId"], principal.id)
         self._record("MEMBERSHIP_CHANGED", target["userId"], principal.id, {"organizationId": organization_id})
+
+    def _withdraw_invitations_of(self, organization_id: str, inviter_id: str, by: str) -> None:
+        """Revoke the open invitations someone sent once they leave or may no longer invite (TASK 19)."""
+        self._db[INVITATIONS].update_many(
+            {"organizationId": organization_id, "invitedBy": inviter_id, "status": "OPEN"},
+            {"$set": {"status": "REVOKED", "revokedAt": self._now(), "revokedBy": by,
+                      "revokedReason": "INVITER_NO_LONGER_ALLOWED"}})
 
     def _member(self, organization_id: str, membership_id: str) -> dict[str, Any]:
         target = self._db[MEMBERSHIPS].find_one({"_id": membership_id, "organizationId": organization_id})
@@ -342,6 +352,13 @@ class OrganizationService:
             raise InvitationInvalidError("This invitation is not valid for your account.")
         organization = self._db[ORGANIZATIONS].find_one({"_id": invitation["organizationId"]})
         if organization is None or organization["status"] != OrganizationStatus.ACTIVE.value:
+            raise InvitationInvalidError("This invitation is not valid for your account.")
+        # TASK 19: an invitation is only as good as its inviter today. Removed, or no longer allowed to invite:
+        # the invitation stops working, even if it was not revoked by hand.
+        inviter = self._db[MEMBERSHIPS].find_one({"organizationId": invitation["organizationId"],
+                                                  "userId": invitation["invitedBy"]})
+        if (inviter is None or inviter["status"] != MembershipStatus.ACTIVE.value
+                or OrgPermission.MEMBERSHIP_INVITE not in permissions_for(inviter["roles"])):
             raise InvitationInvalidError("This invitation is not valid for your account.")
         claimed = self._db[INVITATIONS].update_one(
             {"_id": invitation["_id"], "status": "OPEN"},
