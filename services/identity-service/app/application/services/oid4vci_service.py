@@ -571,7 +571,9 @@ class Oid4vciService:
                 raise InvalidNonceError("Proof nonce mismatch: it is not the expected c_nonce.")
             if expected_nonce_sha256 and digest(str(proof_nonce)) != expected_nonce_sha256:
                 raise InvalidNonceError("Proof nonce mismatch: it is not the c_nonce bound to the access token.")
-            self.validate_and_consume_c_nonce(proof_nonce)
+            # The c_nonce is consumed only after the signature below verifies: a proof that fails
+            # (forged, or signed with another key) must not burn the holder's nonce. Consumption
+            # stays one atomic conditional write, so a valid proof is still accepted once.
 
             # Public key resolution
             from app.infrastructure.crypto.multibase import decode_base58_btc
@@ -596,6 +598,7 @@ class Oid4vciService:
             except Exception as err:
                 raise InvalidProofError(f"Proof signature verification error: {err}")
 
+            self.validate_and_consume_c_nonce(proof_nonce)
             return iss
 
         elif proof_type == "ldp_vp":
