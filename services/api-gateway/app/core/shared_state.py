@@ -30,6 +30,9 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
+
+from app.core.environment_policy import is_production_like
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +65,17 @@ def load_shared_state_settings(environ: Mapping[str, str] | None = None) -> Shar
     prefix = values.get("GATEWAY_SHARED_STATE_PREFIX", "ssi:gateway").strip() or "ssi:gateway"
     if store == "redis" and not url.startswith(("redis://", "rediss://")):
         raise RuntimeError("GATEWAY_RATE_LIMIT_STORE=redis needs GATEWAY_REDIS_URL (redis:// or rediss://).")
+    if store == "redis" and is_production_like(values.get("GATEWAY_ENVIRONMENT", "development")):
+        # A production-like gateway never talks to an unauthenticated Redis: anyone who can reach it
+        # could then reset or inflate every rate-limit and spray-guard count.
+        try:
+            password = urlsplit(url).password
+        except ValueError:
+            password = None
+        if not password:
+            raise RuntimeError(
+                "GATEWAY_REDIS_URL must carry the Redis password in a production-like GATEWAY_ENVIRONMENT."
+            )
     return SharedStateSettings(store=store, redis_url=url, prefix=prefix)
 
 

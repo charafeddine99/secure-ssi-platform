@@ -172,7 +172,7 @@ class Preflight:
                     note="unset means development: every protection becomes optional")
         gateway = self.values.get("GATEWAY_ENVIRONMENT", "")
         self.ok(cat, "GATEWAY_ENVIRONMENT is production-like", bool(gateway) and is_production_like(gateway),
-                otherwise=WARNING, critical=False, note="only labels telemetry today")
+                note="a production-like gateway refuses an unauthenticated Redis")
 
     def secrets(self) -> None:
         cat = "Secrets"

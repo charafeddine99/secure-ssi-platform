@@ -167,6 +167,8 @@ def test_environment_policy_is_identical_in_identity_and_recovery() -> None:
         / "recovery-service/app/core/environment_policy.py"
     )
     assert identity.read_bytes() == recovery.read_bytes()
+    gateway = SERVICE_ROOT.parent / "api-gateway/app/core/environment_policy.py"
+    assert identity.read_bytes() == gateway.read_bytes()
 
 
 @pytest.mark.parametrize("environment", ["prd", "staging2", "preprod", "x"])

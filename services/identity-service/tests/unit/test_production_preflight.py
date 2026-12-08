@@ -148,6 +148,7 @@ def test_ready_needs_every_owner_confirmation_and_says_they_were_not_measured() 
 
 @pytest.mark.parametrize("change,failing", [
     ({"IDENTITY_ENVIRONMENT": "development"}, "IDENTITY_ENVIRONMENT is set and production-like"),
+    ({"GATEWAY_ENVIRONMENT": "development"}, "GATEWAY_ENVIRONMENT is production-like"),
     ({"RECOVERY_ENVIRONMENT": ""}, "RECOVERY_ENVIRONMENT is set and production-like"),
     ({"FRAUD_INTERNAL_SERVICE_TOKEN": "local-dev-fraud-service-token-not-for-production"},
      "FRAUD_INTERNAL_SERVICE_TOKEN set, at least 32 characters, not a placeholder"),

@@ -16,6 +16,8 @@ services:
     build: ./services/api-gateway
     environment:
       APP_VERSION: ${APP_VERSION:-0.1.0}
+      # Production-like values make the gateway refuse an unauthenticated Redis (see GATEWAY_REDIS_URL).
+      GATEWAY_ENVIRONMENT: ${GATEWAY_ENVIRONMENT:-development}
       GATEWAY_HSTS_ENABLED: ${GATEWAY_HSTS_ENABLED:-false}
       IDENTITY_SERVICE_URL: ${IDENTITY_SERVICE_URL:-http://identity-service:8000}
       FRAUD_SERVICE_URL: ${FRAUD_SERVICE_URL:-http://fraud-service:8000}
