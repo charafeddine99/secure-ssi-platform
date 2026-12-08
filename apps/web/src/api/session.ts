@@ -39,6 +39,7 @@ export const IDENTITY_PERMISSIONS = [
   "trust-registry:read",
   "trust-registry:write",
   "trust-review:decide",
+  "platform-audit:read",
 ] as const;
 
 export type IdentityPermission = typeof IDENTITY_PERMISSIONS[number];
@@ -57,6 +58,9 @@ const ROLE_NAMES: Record<string, AppRole> = {
   issuer: "ISSUER",
   verifier: "VERIFIER",
   holder: "HOLDER",
+  // P-02: one platform duty each. They use the platform workspace; pages are filtered by permission.
+  trust_reviewer: "ADMIN",
+  platform_auditor: "ADMIN",
 };
 
 function text(value: unknown): string | null {

@@ -30,7 +30,7 @@ export const LandingPage: React.FC = () => {
               <p className="lead fs-2 mb-4">Issue, hold and verify W3C credentials with OpenID4VCI and OpenID4VP.</p>
               <div className="btn-list">
                 {user
-                  ? <ButtonLink to={roleHomePath(user.role)} icon={<IconArrowRight aria-hidden="true" />}>Open workspace</ButtonLink>
+                  ? <ButtonLink to={roleHomePath(user.role, user.permissions)} icon={<IconArrowRight aria-hidden="true" />}>Open workspace</ButtonLink>
                   : <><ButtonLink to="/register" icon={<IconArrowRight aria-hidden="true" />}>Create account</ButtonLink><ButtonLink to="/login" variant="secondary">Sign in</ButtonLink></>}
                 <ButtonLink to="/docs" variant="secondary">How it works</ButtonLink>
               </div>

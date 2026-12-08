@@ -111,7 +111,7 @@ export const AppRoutes: React.FC = () => (
         <Route path="admin/users" element={guarded(<AdminUsersPage />, "ADMIN", "admin:users:read")} />
         <Route path="admin/trust-registry" element={guarded(<TrustRegistryPage />, "ADMIN", "admin:operations:read")} />
         <Route path="admin/contracts" element={guarded(<SmartContractsPage />, "ADMIN", "admin:operations:read")} />
-        <Route path="admin/audit" element={guarded(<AuditExplorerPage />, "ADMIN", "admin:operations:read")} />
+        <Route path="admin/audit" element={guarded(<AuditExplorerPage />, "ADMIN", "platform-audit:read")} />
         <Route path="admin/fraud-monitor" element={<Navigate to="/admin/intelligence" replace />} />
         <Route path="admin/intelligence" element={guarded(<SecurityIntelligencePage />, "ADMIN", "admin:operations:read")} />
         <Route path="admin/recovery" element={guarded(<RecoveryOversightPage />, "ADMIN", "admin:operations:read")} />

@@ -34,7 +34,11 @@ export function useAuth(): AuthContextValue {
   return value;
 }
 
-export function roleLabel(role: AppRole): string {
+export function roleLabel(role: AppRole, roles: readonly string[] = []): string {
+  if (role === "ADMIN" && !roles.includes("admin")) {
+    if (roles.includes("trust_reviewer")) return "Trust reviewer";
+    if (roles.includes("platform_auditor")) return "Platform auditor";
+  }
   switch (role) {
     case "HOLDER": return "Holder";
     case "ISSUER": return "Issuer";

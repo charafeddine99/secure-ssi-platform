@@ -61,7 +61,9 @@ try {
   await decideOrganization("org_abc12345", { decision: "APPROVE", entityVerified: true, entityEvidence: "registry", representativeVerified: true, representativeEvidence: "call", note: "ok" }, "step-up-1");
   check(new Headers(calls[5].init.headers).get("X-Step-Up-Token") === "step-up-1", "trust-review decisions forward the step-up token");
 
-  check(Object.values(NAVIGATION).every((items) => items.some((item) => item.to === "/organizations")), "every role can reach Organizations");
+  // P-02: personal workspaces reach Organizations; platform staff review organizations and never join one.
+  check((["HOLDER", "ISSUER", "VERIFIER"] as const).every((role) => NAVIGATION[role].some((item) => item.to === "/organizations")), "every personal workspace can reach Organizations");
+  check(!NAVIGATION.ADMIN.some((item) => item.to === "/organizations"), "platform staff get no Organizations link");
   check(NAVIGATION.ADMIN.some((item) => item.to === "/admin/trust-review" && item.permission === "trust-review:decide"), "trust review is permission-gated");
 } finally {
   globalThis.fetch = originalFetch;

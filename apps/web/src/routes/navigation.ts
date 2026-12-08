@@ -41,12 +41,12 @@ export const NAVIGATION: Record<AppRole, NavItem[]> = {
     { to: "/admin/users", label: "Users & issuer scope", icon: "users", permission: "admin:users:read" },
     { to: "/admin/trust-registry", label: "Trust registry", icon: "landmark", permission: "admin:operations:read" },
     { to: "/admin/trust-review", label: "Trust review", icon: "check", permission: "trust-review:decide" },
-    { to: "/admin/audit", label: "Audit log", icon: "history", permission: "admin:operations:read" },
+    { to: "/admin/audit", label: "Audit log", icon: "history", permission: "platform-audit:read" },
     { to: "/admin/recovery", label: "Recovery oversight", icon: "lifebuoy", permission: "admin:operations:read" },
     { to: "/admin/backups", label: "Platform backup", icon: "archive", permission: "admin:backup:read" },
     { to: "/admin/contracts", label: "Optional anchoring", icon: "database", permission: "admin:operations:read" },
     { to: "/admin/intelligence", label: "Security intelligence", icon: "shield", permission: "admin:operations:read" },
-    { to: "/organizations", label: "Organizations", icon: "landmark" },
+    // No "Organizations" here: platform staff never belong to an organization (P-02); they review them.
     { to: "/account/security", label: "Account security", icon: "check" },
   ],
 };
@@ -69,11 +69,16 @@ export const ORGANIZATION_NAVIGATION: Record<"issuer" | "verifier", Organization
   verifier: organizationItems("VERIFIER"),
 };
 
-export function roleHomePath(role: AppRole): string {
+export function roleHomePath(role: AppRole, permissions?: readonly IdentityPermission[]): string {
   switch (role) {
     case "HOLDER": return "/wallet";
     case "ISSUER": return "/issuer";
     case "VERIFIER": return "/verifier";
-    case "ADMIN": return "/admin";
+    case "ADMIN": {
+      // Trust reviewers and platform auditors hold one duty each: open the first page they may use.
+      if (!permissions) return "/admin";
+      const first = NAVIGATION.ADMIN.find((item) => !item.permission || permissions.includes(item.permission));
+      return first?.to ?? "/account/security";
+    }
   }
 }

@@ -48,10 +48,13 @@ export function decideOnboarding(requestId: string, decision: "approve" | "rejec
   });
 }
 
-export async function inviteAdministrator(email: string, stepUpToken: string | null): Promise<string> {
+/** Platform roles an invitation can grant (P-02). Organization roles come from organization invitations. */
+export type PlatformRole = "admin" | "trust_reviewer" | "platform_auditor";
+
+export async function inviteAdministrator(email: string, stepUpToken: string | null, role: PlatformRole = "admin"): Promise<string> {
   const body = await apiRequest<{ invitationCode?: unknown }>("/api/v1/identity/admin/invitations", {
     method: "POST",
-    body: { email },
+    body: { email, role },
     headers: stepUpHeaders(stepUpToken),
   });
   assertShape(typeof body?.invitationCode === "string", "invitation");

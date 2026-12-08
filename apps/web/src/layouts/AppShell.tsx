@@ -91,7 +91,7 @@ const UserMenu: React.FC<{ compact?: boolean; placement?: "down" | "up" }> = ({ 
         <span className="avatar avatar-sm app-user-avatar" aria-hidden="true">{initials(user.displayName)}</span>
         <span className={compact ? "visually-hidden" : "d-block ps-2 text-start min-w-0"}>
           <span className="d-block text-truncate">{user.displayName}</span>
-          <span className="d-block mt-1 small text-secondary">{roleLabel(user.role)}</span>
+          <span className="d-block mt-1 small text-secondary">{roleLabel(user.role, user.roles)}</span>
         </span>
         <span className="visually-hidden">Account menu</span>
       </button>
@@ -105,7 +105,7 @@ const UserMenu: React.FC<{ compact?: boolean; placement?: "down" | "up" }> = ({ 
       >
         <div className="dropdown-item-text">
           <div className="fw-medium text-body">{user.displayName}</div>
-          <div className="small text-secondary text-break">{roleLabel(user.role)} · {user.username}</div>
+          <div className="small text-secondary text-break">{roleLabel(user.role, user.roles)} · {user.username}</div>
         </div>
         <div className="dropdown-divider" />
         <button type="button" className="dropdown-item" onClick={onSignOut} disabled={signingOut}>
@@ -247,8 +247,8 @@ export const AppShell: React.FC = () => {
             <UserMenu compact />
           </div>
           <div className={["collapse navbar-collapse flex-column align-items-stretch", open ? "show" : ""].filter(Boolean).join(" ")} id="sidebar-menu">
-            <nav className="w-100" aria-label={`${roleLabel(user.role)} workspace`}>
-              <div className="ssi-sidebar-label text-uppercase small fw-medium px-3 pt-lg-4 pb-2">{roleLabel(user.role)} workspace</div>
+            <nav className="w-100" aria-label={`${roleLabel(user.role, user.roles)} workspace`}>
+              <div className="ssi-sidebar-label text-uppercase small fw-medium px-3 pt-lg-4 pb-2">{roleLabel(user.role, user.roles)} workspace</div>
               <ul className="navbar-nav">
                 {items.map((item) => (
                   <li key={item.to} className="nav-item">
@@ -280,7 +280,7 @@ export const AppShell: React.FC = () => {
               <kbd className="ssi-kbd">Ctrl</kbd><kbd className="ssi-kbd">K</kbd>
             </button>
             <div className="ms-auto d-flex align-items-center gap-2">
-              <span className="ssi-role-pill"><span className="ssi-pulse" aria-hidden="true" />{roleLabel(user.role)} workspace</span>
+              <span className="ssi-role-pill"><span className="ssi-pulse" aria-hidden="true" />{roleLabel(user.role, user.roles)} workspace</span>
               <ModeToggle className="btn-ghost-secondary" />
               <button type="button" className="btn btn-ghost-secondary btn-icon" aria-label="Appearance" onClick={() => setPanelOpen(true)}>
                 <IconPalette size={20} aria-hidden="true" />

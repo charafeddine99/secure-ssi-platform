@@ -41,7 +41,7 @@ export const PublicLayout: React.FC = () => {
               <IconPalette size={20} aria-hidden="true" />
             </button>
             {user
-              ? <NavLink to={roleHomePath(user.role)} className="btn btn-primary">Open workspace</NavLink>
+              ? <NavLink to={roleHomePath(user.role, user.permissions)} className="btn btn-primary">Open workspace</NavLink>
               : (
                 <>
                   <NavLink to="/login" className="btn">Sign in</NavLink>

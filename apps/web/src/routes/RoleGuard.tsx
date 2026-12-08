@@ -56,7 +56,7 @@ export const RoleGuard: React.FC<{
   }
   if (allowedRole) {
     const roles = Array.isArray(allowedRole) ? allowedRole : [allowedRole];
-    if (!roles.includes(user.role)) return <Navigate to={roleHomePath(user.role)} replace />;
+    if (!roles.includes(user.role)) return <Navigate to={roleHomePath(user.role, user.permissions)} replace />;
   }
   if (requiredPermission && !user.permissions.includes(requiredPermission)) {
     return (
@@ -65,7 +65,7 @@ export const RoleGuard: React.FC<{
           <div className="empty-icon text-danger"><IconLock size={48} stroke={1.5} aria-hidden="true" /></div>
           <h1 id="access-denied-title" className="empty-title">Access denied</h1>
           <p className="empty-subtitle text-secondary">Your account does not have the permission required for this page.</p>
-          <div className="empty-action"><ButtonLink to={roleHomePath(user.role)} variant="secondary">Return to your workspace</ButtonLink></div>
+          <div className="empty-action"><ButtonLink to={roleHomePath(user.role, user.permissions)} variant="secondary">Return to your workspace</ButtonLink></div>
         </section>
       </Centered>
     );

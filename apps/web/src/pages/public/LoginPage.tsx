@@ -32,7 +32,7 @@ export const LoginPage: React.FC = () => {
 
   React.useEffect(() => { document.title = "Sign in · Secure SSI Platform"; }, []);
 
-  if (user) return <Navigate to={from && from !== "/login" ? from : roleHomePath(user.role)} replace />;
+  if (user) return <Navigate to={from && from !== "/login" ? from : roleHomePath(user.role, user.permissions)} replace />;
 
   const onSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
