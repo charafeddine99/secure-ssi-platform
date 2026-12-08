@@ -139,13 +139,23 @@ async function screenshot(name) {
   writeFileSync(join(SHOTS, `${String(shot).padStart(2, "0")}-${name}.png`), Buffer.from(data, "base64"));
 }
 async function signIn(user, pass) {
-  await go("/login");
-  await type("Username", user);
-  await type("Password", pass);
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
-  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
-  await sleep(1500);
-  await waitFor(`()=>location.pathname!=="/login"?document.body:null`);
+  // Every synthetic account signs in from one address, so the gateway's sign-in limit can answer 429.
+  // The sign-in page reports it as "(HTTP 429)"; wait the minute out and try again (at most 3 times).
+  for (let attempt = 1; ; attempt++) {
+    await go("/login");
+    await type("Username", user);
+    await type("Password", pass);
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+    await sleep(1500);
+    if (attempt < 3 && /\(HTTP 429\)/.test(await evaluate("document.body.innerText"))) {
+      console.log("sign-in answered 429; waiting out the gateway limit");
+      await sleep(61_000);
+      continue;
+    }
+    await waitFor(`()=>location.pathname!=="/login"?document.body:null`);
+    return;
+  }
 }
 async function signOut() {
   await send("Network.clearBrowserCookies");
