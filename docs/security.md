@@ -331,3 +331,8 @@ their representations and controlled failures.
 ## Vulnerability reporting
 
 Do not include real user data or secrets in reports. Record the affected component, reproduction using synthetic data, impact, and suggested containment. A private reporting channel must be established before external testing.
+
+## External penetration test
+
+No external penetration test has been performed. The scope, rules of engagement and expected
+deliverables for one are in [`EXTERNAL_PENTEST_SCOPE.md`](EXTERNAL_PENTEST_SCOPE.md).
