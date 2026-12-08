@@ -77,14 +77,18 @@ export const ForgotPasswordPage: React.FC = () => {
 
 /** Opened from the e-mailed link; the token sits in the URL fragment and is removed from the address bar at once. */
 export const ResetPasswordPage: React.FC = () => {
-  const [token] = React.useState<string | null>(() => takeResetTokenFromLocation(window.location, window.history));
+  // Read without side effects (StrictMode runs initializers twice), then strip the fragment in an effect.
+  const [token] = React.useState<string | null>(() => takeResetTokenFromLocation(window.location));
   const [password, setPassword] = React.useState("");
   const [repeat, setRepeat] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [done, setDone] = React.useState(false);
 
-  React.useEffect(() => { document.title = "Choose a new password · Secure SSI Platform"; }, []);
+  React.useEffect(() => {
+    document.title = "Choose a new password · Secure SSI Platform";
+    takeResetTokenFromLocation(window.location, window.history);
+  }, []);
 
   const onSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
