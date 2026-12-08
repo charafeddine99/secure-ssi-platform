@@ -248,10 +248,12 @@ class Preflight:
     def throttling(self) -> None:
         cat = "Throttling"
         throttle = self.load(cat, "login throttle settings load", load_login_throttle_settings)
+        note = "production-like environments turn it on; IDENTITY_LOGIN_THROTTLE_ENABLED=false stops the service"
         if throttle is not None:
-            self.ok(cat, "account-based login throttle enabled", throttle.enabled,
-                    note="set IDENTITY_LOGIN_THROTTLE_ENABLED=true; it is never switched on automatically")
+            self.ok(cat, "account-based login throttle enabled", throttle.enabled, note=note)
             self.add(cat, f"throttle store failure mode: {throttle.store_failure_mode}", PASS, critical=False)
+        else:
+            self.add(cat, "account-based login throttle enabled", FAIL, note=note)
         self.ok(cat, "gateway password-spraying guard enabled", _flag(self.values, "GATEWAY_LOGIN_SPRAY_GUARD_ENABLED"),
                 note="set GATEWAY_LOGIN_SPRAY_GUARD_ENABLED=true")
         # COND-A: per-replica memory counts let N gateway replicas allow N times every limit.

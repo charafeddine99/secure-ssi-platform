@@ -1,4 +1,5 @@
-"""Per-account throttling of consecutive failed sign-ins (off by default).
+"""Per-account throttling of consecutive failed sign-ins (off by default in development, always on
+in a production-like environment).
 
 Why: the gateway limits sign-in requests per client IP, which does not slow a
 distributed guessing or credential-stuffing run against one account. OWASP's
@@ -48,6 +49,7 @@ from typing import Any
 from pymongo import ASCENDING, IndexModel, ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
+from app.config.environment_policy import is_production_like
 from app.domain.exceptions import LoginThrottleUnavailableError
 
 _LOGGER = logging.getLogger(__name__)
@@ -89,7 +91,15 @@ def load_login_throttle_settings(environ: Mapping[str, str] | None = None) -> Lo
             raise ValueError(f"{name} must be between {low} and {high}.")
         return value
 
-    enabled = values.get("IDENTITY_LOGIN_THROTTLE_ENABLED", "false").strip().casefold() == "true"
+    raw_enabled = values.get("IDENTITY_LOGIN_THROTTLE_ENABLED", "").strip().casefold()
+    if is_production_like(values.get("IDENTITY_ENVIRONMENT", "development")):
+        # SEC-03: a production-like deployment always throttles per account; an explicit
+        # "false" stops the service from starting rather than being ignored silently.
+        if raw_enabled not in ("", "true"):
+            raise ValueError("IDENTITY_LOGIN_THROTTLE_ENABLED cannot be turned off in a production-like environment.")
+        enabled = True
+    else:
+        enabled = raw_enabled == "true"  # development keeps its default (off)
     mode = values.get("IDENTITY_LOGIN_THROTTLE_STORE_FAILURE_MODE", "memory").strip().casefold() or "memory"
     if mode not in STORE_FAILURE_MODES:
         raise ValueError("IDENTITY_LOGIN_THROTTLE_STORE_FAILURE_MODE must be memory or closed.")

@@ -114,3 +114,28 @@ def test_no_permanent_lockout_blocks_end() -> None:
     burst(throttle, "login:k", 30)
     clock.now += timedelta(seconds=901)
     assert throttle.retry_after("login:k") is None
+
+
+# --- production-like environments always throttle ------------------------------------------
+
+import pytest  # noqa: E402
+
+from app.infrastructure.auth.login_throttle import load_login_throttle_settings  # noqa: E402
+
+
+@pytest.mark.parametrize("environment", ["production", "staging", "prd", ""])
+def test_production_like_environments_throttle_by_default(environment: str) -> None:
+    assert load_login_throttle_settings({"IDENTITY_ENVIRONMENT": environment}).enabled is True
+
+
+@pytest.mark.parametrize("value", ["false", "0", "off", "no"])
+def test_production_like_environments_refuse_to_start_with_the_throttle_off(value: str) -> None:
+    with pytest.raises(ValueError, match="cannot be turned off"):
+        load_login_throttle_settings({"IDENTITY_ENVIRONMENT": "production", "IDENTITY_LOGIN_THROTTLE_ENABLED": value})
+
+
+def test_development_keeps_its_default_and_can_opt_in() -> None:
+    assert load_login_throttle_settings({"IDENTITY_ENVIRONMENT": "development"}).enabled is False
+    assert load_login_throttle_settings({}).enabled is False
+    assert load_login_throttle_settings(
+        {"IDENTITY_ENVIRONMENT": "development", "IDENTITY_LOGIN_THROTTLE_ENABLED": "true"}).enabled is True
