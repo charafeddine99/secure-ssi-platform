@@ -63,6 +63,9 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
         response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self';"
+        # API responses are never embedded cross-origin (no-cors); CORS fetches are unaffected.
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
         # HSTS is an operator opt-in: only enable it when a verified HTTPS
         # reverse-proxy boundary serves the public application. Do not emit
         # preload/includeSubDomains policy for localhost or unknown domains.

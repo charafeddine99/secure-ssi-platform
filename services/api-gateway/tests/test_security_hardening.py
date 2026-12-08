@@ -28,6 +28,8 @@ def test_defensive_security_headers():
     assert headers.get("Referrer-Policy") == "strict-origin-when-cross-origin"
     assert "camera=()" in headers.get("Permissions-Policy", "")
     assert "default-src 'self'" in headers.get("Content-Security-Policy", "")
+    assert headers.get("Cross-Origin-Resource-Policy") == "same-origin"
+    assert headers.get("Cross-Origin-Opener-Policy") == "same-origin"
     assert "Strict-Transport-Security" not in headers
 
 
