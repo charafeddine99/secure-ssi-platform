@@ -45,8 +45,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from pymongo import ASCENDING, IndexModel
-from pymongo.errors import PyMongoError
+from pymongo import ASCENDING, IndexModel, ReturnDocument
+from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from app.domain.exceptions import LoginThrottleUnavailableError
 
@@ -150,34 +150,111 @@ class LoginThrottle:
         return math.ceil(remaining) if remaining > 0 else None
 
     def record_failure(self, key: str) -> int | None:
-        """Count one failure. Returns the new block length in seconds when this failure blocks the key."""
+        """Count one failure. Returns the new block length in seconds when this failure blocks the key.
+
+        The count is atomic (SEC-03): parallel failed sign-ins for one account cannot all read the
+        same count and each write it back plus one, which would let a burst of guesses through
+        without ever reaching the threshold. In MongoDB every step is one conditional write; the
+        in-process paths count under a lock.
+        """
         if not self.enabled:
             return None
         now = self._clock()
-        record = self._read(key) or {}
+        if self._collection is None:
+            with self._lock:
+                record, delay = self._advance(self._memory.get(key), now)
+                self._memory[key] = record
+            return delay
+        try:
+            stored = self._count_in_store(key, now)
+        except PyMongoError as error:
+            self._on_store_error(error)  # raises in ``closed`` mode
+            with _fallback_lock:
+                record, delay = self._advance(_fallback.get(key), now)
+                _fallback[key] = record
+                _fallback.move_to_end(key)
+                while len(_fallback) > _FALLBACK_MAX_KEYS:
+                    _fallback.popitem(last=False)
+            return delay
+        delay, blocked_until = self._block(int(stored.get("failures", 0)), now)
+        if blocked_until is not None:
+            try:
+                # Only ever lengthen a block: a slower parallel request cannot shorten it.
+                self._collection.update_one(
+                    {"_id": key, "$or": [{"blockedUntil": None}, {"blockedUntil": {"$lt": blocked_until}}]},
+                    {"$set": {"blockedUntil": blocked_until,
+                              "expiresAt": blocked_until + timedelta(days=1)}},
+                )
+            except PyMongoError as error:
+                self._on_store_error(error)
+                _fallback_put(key, {**stored, "blockedUntil": blocked_until})
+        return delay
+
+    def _count_in_store(self, key: str, now: datetime) -> dict[str, Any]:
+        """Add one failure atomically and return the record after it.
+
+        (1) $inc inside the current window; (2) otherwise restart the window, but only over an
+        expired or reset one; (3) or create the record (unique _id). A request that loses the race
+        for (2) or (3) goes back to (1).
+        """
+        global _ttl_index_ensured
+        if not _ttl_index_ensured:
+            self._collection.create_indexes([_TTL_INDEX])
+            _ttl_index_ensured = True
+        window = timedelta(seconds=self._settings.window_seconds)
+        floor = now - window
+        expires_at = now + window + timedelta(days=1)
+        fresh = {"failures": 1, "windowStart": now, "blockedUntil": None,
+                 "updatedAt": now, "expiresAt": expires_at}
+        increment = {"$inc": {"failures": 1}, "$set": {"updatedAt": now, "expiresAt": expires_at}}
+        for _ in range(2):
+            record = self._collection.find_one_and_update(
+                {"_id": key, "windowStart": {"$gt": floor}}, increment, return_document=ReturnDocument.AFTER,
+            )
+            if record is not None:
+                return record
+            record = self._collection.find_one_and_update(
+                {"_id": key, "$or": [{"windowStart": None}, {"windowStart": {"$lte": floor}}]},
+                {"$set": fresh},
+                return_document=ReturnDocument.AFTER,
+            )
+            if record is not None:
+                return record
+            try:
+                self._collection.insert_one({"_id": key, **fresh})
+                return dict(fresh)
+            except DuplicateKeyError:
+                continue
+        record = self._collection.find_one_and_update({"_id": key}, increment, return_document=ReturnDocument.AFTER)
+        return record or dict(fresh)
+
+    def _advance(self, record: dict[str, Any] | None, now: datetime) -> tuple[dict[str, Any], int | None]:
+        """The in-process version of one counted failure (caller holds the lock)."""
+        record = record or {}
         window_start = record.get("windowStart")
         failures = int(record.get("failures", 0))
         if window_start is None or now - _aware(window_start) > timedelta(seconds=self._settings.window_seconds):
             window_start, failures = now, 0
         failures += 1
-        delay = None
-        blocked_until = None
-        if failures >= self._settings.max_failures:
-            extra = failures - self._settings.max_failures
-            delay = min(self._settings.base_delay_seconds * (2 ** min(extra, 20)), self._settings.max_delay_seconds)
-            blocked_until = now + timedelta(seconds=delay)
+        delay, blocked_until = self._block(failures, now)
         horizon = max(
             _aware(window_start) + timedelta(seconds=self._settings.window_seconds),
             blocked_until or now,
         )
-        self._write(key, {
+        return {
             "failures": failures,
             "windowStart": _aware(window_start),
             "blockedUntil": blocked_until,
             "updatedAt": now,
             "expiresAt": horizon + timedelta(days=1),
-        })
-        return delay
+        }, delay
+
+    def _block(self, failures: int, now: datetime) -> tuple[int | None, datetime | None]:
+        if failures < self._settings.max_failures:
+            return None, None
+        extra = failures - self._settings.max_failures
+        delay = min(self._settings.base_delay_seconds * (2 ** min(extra, 20)), self._settings.max_delay_seconds)
+        return delay, now + timedelta(seconds=delay)
 
     def record_success(self, key: str) -> None:
         if not self.enabled:
@@ -211,21 +288,6 @@ class LoginThrottle:
         except PyMongoError as error:
             self._on_store_error(error)
             return _fallback_get(key)
-
-    def _write(self, key: str, document: dict[str, Any]) -> None:
-        if self._collection is None:
-            with self._lock:
-                self._memory[key] = dict(document)
-            return
-        global _ttl_index_ensured
-        try:
-            if not _ttl_index_ensured:
-                self._collection.create_indexes([_TTL_INDEX])
-                _ttl_index_ensured = True
-            self._collection.update_one({"_id": key}, {"$set": document}, upsert=True)
-        except PyMongoError as error:
-            self._on_store_error(error)
-            _fallback_put(key, document)
 
     def _on_store_error(self, error: PyMongoError) -> None:
         _store_failed(error, self._settings.store_failure_mode)

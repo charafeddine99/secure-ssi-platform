@@ -761,6 +761,14 @@ class BrokenCollection:
         self._check()
         return self.inner.update_one(*args, **kwargs)
 
+    def find_one_and_update(self, *args: Any, **kwargs: Any) -> Any:
+        self._check()
+        return self.inner.find_one_and_update(*args, **kwargs)
+
+    def insert_one(self, *args: Any, **kwargs: Any) -> Any:
+        self._check()
+        return self.inner.insert_one(*args, **kwargs)
+
     def create_indexes(self, indexes: Any) -> Any:
         self._check()
         return self.inner.create_indexes(indexes)
