@@ -52,6 +52,13 @@ export interface Capability {
   issuerDid: string | null;
   clientId: string | null;
   redirectUris: string[] | null;
+  /** Issuer capabilities only (TASK 17): legal approval and technical set-up, decided by the server. */
+  readiness?: IssuerReadiness | null;
+}
+
+export interface IssuerReadiness {
+  ready: boolean;
+  checks: { check: string; kind: "LEGAL" | "TECHNICAL"; passed: boolean; detail: string }[];
 }
 
 export interface OrganizationApplication {

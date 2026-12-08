@@ -1,5 +1,6 @@
 import React from "react";
-import { capabilityQueue, decideCapability, decideOrganization, MINIMUM_EVIDENCE_LENGTH, reviewQueue, TRUST_REVIEW_ACTION, type ReviewItem } from "../../api/organizations.ts";
+import { capabilityQueue, decideCapability, decideOrganization, MINIMUM_EVIDENCE_LENGTH, reviewQueue, TRUST_REVIEW_ACTION, type IssuerReadiness, type ReviewItem } from "../../api/organizations.ts";
+import { IssuerReadinessList } from "../../components/ssi/IssuerReadinessList.tsx";
 import { Page } from "../../components/ui/PageHeader.tsx";
 import { Card } from "../../components/ui/Card.tsx";
 import { Button } from "../../components/ui/Button.tsx";
@@ -30,7 +31,7 @@ export const TrustReviewPage: React.FC = () => {
       </Card>
       <Card title="Capability requests">
         {capabilities.status === "success" && (capabilities.data.length === 0 ? <p className="mb-0">No capability requests are waiting.</p> : (
-          capabilities.data.map((cap) => <CapabilityDecision key={cap.capabilityId} id={cap.capabilityId} summary={`${cap.type} for ${cap.organizationId}: ${cap.credentialTypes.join(", ")}${cap.redirectUris ? ` · redirect ${cap.redirectUris.join(" ")}` : ""} · ${cap.purpose}`} onDone={capabilities.reload} />)
+          capabilities.data.map((cap) => <CapabilityDecision key={cap.capabilityId} id={cap.capabilityId} summary={`${cap.type} for ${cap.organizationId}: ${cap.credentialTypes.join(", ")}${cap.issuerDid ? ` · ${cap.issuerDid}` : ""}${cap.redirectUris ? ` · redirect ${cap.redirectUris.join(" ")}` : ""} · ${cap.purpose}`} readiness={cap.readiness} onDone={capabilities.reload} />)
         ))}
         {capabilities.status === "error" && <ErrorState error={capabilities.error} title="Capability requests are unavailable" onRetry={capabilities.reload} />}
       </Card>
@@ -87,7 +88,7 @@ const OrganizationDecision: React.FC<{ item: ReviewItem; onDone: () => void }> =
   );
 };
 
-const CapabilityDecision: React.FC<{ id: string; summary: string; onDone: () => void }> = ({ id, summary, onDone }) => {
+const CapabilityDecision: React.FC<{ id: string; summary: string; readiness?: IssuerReadiness | null; onDone: () => void }> = ({ id, summary, readiness, onDone }) => {
   const withStepUp = useStepUp();
   const [note, setNote] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
@@ -103,6 +104,7 @@ const CapabilityDecision: React.FC<{ id: string; summary: string; onDone: () => 
   return (
     <section className="border rounded p-3 mb-3" aria-label={`Capability request ${id}`}>
       <p className="small mb-2">{summary}</p>
+      {readiness && <IssuerReadinessList readiness={readiness} />}
       <TextAreaField label="Decision note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} required />
       {error && <Alert tone="danger" live="assertive" title="Not decided" className="mb-3">{error}</Alert>}
       <div className="btn-list">

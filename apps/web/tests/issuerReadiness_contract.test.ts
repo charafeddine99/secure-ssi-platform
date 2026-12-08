@@ -1,0 +1,27 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+// Contract for issuer readiness (identity-service TASK 17, 2026-12-08): legal approval and technical set-up
+// are shown apart, and the issuer capability form sends the organization's did:web.
+let checks = 0;
+const check = (condition: boolean, message: string): void => {
+  assert.equal(condition, true, message);
+  checks += 1;
+};
+
+const service = readFileSync(new URL("../../../services/identity-service/app/application/services/organization_service.py", import.meta.url), "utf8");
+const serverChecks = [...service.matchAll(/\{"check": "([A-Z_]+)"/g)].map((m) => m[1]);
+const list = readFileSync(new URL("../src/components/ssi/IssuerReadinessList.tsx", import.meta.url), "utf8");
+check(serverChecks.length === 5, "the server lists five readiness checks");
+for (const name of serverChecks) check(list.includes(`${name}:`), `the page labels ${name}`);
+check(/"kind": "LEGAL"/.test(service) && /"kind": "TECHNICAL"/.test(service), "legal and technical checks are kept apart");
+
+const api = readFileSync(new URL("../src/api/organizations.ts", import.meta.url), "utf8");
+check(api.includes("readiness?: IssuerReadiness | null"), "the capability type carries readiness");
+const workspace = readFileSync(new URL("../src/pages/OrganizationsPage.tsx", import.meta.url), "utf8");
+check(workspace.includes("{ issuerDid: cap.issuerDid.trim() }"), "an issuer request sends the did:web");
+check(workspace.includes("<IssuerReadinessList"), "the organization workspace shows readiness");
+const review = readFileSync(new URL("../src/pages/admin/TrustReviewPage.tsx", import.meta.url), "utf8");
+check(review.includes("<IssuerReadinessList"), "the trust review shows readiness");
+check(!/private|secret|jwk/i.test(list), "the readiness list never mentions key material");
+console.log(`issuer readiness contract: ${checks} checks passed`);

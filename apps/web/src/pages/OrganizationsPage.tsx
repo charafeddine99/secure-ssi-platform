@@ -25,6 +25,7 @@ import { Button } from "../components/ui/Button.tsx";
 import { Checkbox, SelectField, TextAreaField, TextField } from "../components/ui/Field.tsx";
 import { Alert } from "../components/ui/Alert.tsx";
 import { Badge } from "../components/ui/StatusBadge.tsx";
+import { IssuerReadinessList } from "../components/ssi/IssuerReadinessList.tsx";
 import { ErrorState, LoadingState } from "../components/ui/States.tsx";
 import { useAsync } from "../lib/useAsync.ts";
 import { describeError } from "../lib/http.ts";
@@ -159,7 +160,7 @@ const OrganizationWorkspace: React.FC<{ organization: Organization; membership: 
   const [roles, setRoles] = React.useState<OrgRole[]>(["ORG_AUDITOR"]);
   const [code, setCode] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
-  const [cap, setCap] = React.useState({ type: "ISSUER" as "ISSUER" | "VERIFIER", credentialTypes: "", purpose: "", clientId: "", redirectUris: "" });
+  const [cap, setCap] = React.useState({ type: "ISSUER" as "ISSUER" | "VERIFIER", credentialTypes: "", purpose: "", issuerDid: "", clientId: "", redirectUris: "" });
   const active = organization.status === "ACTIVE";
 
   const run = async (operation: () => Promise<unknown>, after?: () => void) => {
@@ -214,24 +215,32 @@ const OrganizationWorkspace: React.FC<{ organization: Organization; membership: 
       <h3 className="h4">Capabilities</h3>
       {capabilities.status === "success" && (capabilities.data.length === 0 ? <p>No issuer or verifier capability yet.</p> : (
         <ul className="list-group list-group-flush mb-3" aria-label="Capabilities">
-          {capabilities.data.map((c) => <li key={c.capabilityId} className="list-group-item px-0">{c.type} · {c.credentialTypes.join(", ")} · <Badge tone={STATUS_TONE[c.status]}>{c.status}</Badge></li>)}
+          {capabilities.data.map((c) => (
+            <li key={c.capabilityId} className="list-group-item px-0">
+              {c.type} · {c.credentialTypes.join(", ")}{c.issuerDid ? ` · ${c.issuerDid}` : ""} · <Badge tone={STATUS_TONE[c.status]}>{c.status}</Badge>
+              {c.readiness && <IssuerReadinessList readiness={c.readiness} />}
+            </li>
+          ))}
         </ul>
       ))}
       {isAdmin && active && (
-        <form onSubmit={(e) => { e.preventDefault(); void run(() => requestCapability(orgId, { type: cap.type, credentialTypes: cap.credentialTypes.split(",").map((s) => s.trim()).filter(Boolean), purpose: cap.purpose, ...(cap.type === "VERIFIER" ? { clientId: cap.clientId, redirectUris: cap.redirectUris.split(/\s+/).filter(Boolean) } : {}) }), capabilities.reload); }} noValidate aria-label="Request a capability">
+        <form onSubmit={(e) => { e.preventDefault(); void run(() => requestCapability(orgId, { type: cap.type, credentialTypes: cap.credentialTypes.split(",").map((s) => s.trim()).filter(Boolean), purpose: cap.purpose, ...(cap.type === "VERIFIER" ? { clientId: cap.clientId, redirectUris: cap.redirectUris.split(/\s+/).filter(Boolean) } : { issuerDid: cap.issuerDid.trim() }) }), capabilities.reload); }} noValidate aria-label="Request a capability">
           <SelectField label="Capability" value={cap.type} onChange={(e) => setCap({ ...cap, type: e.target.value as "ISSUER" | "VERIFIER" })}>
             <option value="ISSUER">Issuer</option>
             <option value="VERIFIER">Verifier</option>
           </SelectField>
           <TextField label="Credential types (comma separated)" value={cap.credentialTypes} onChange={(e) => setCap({ ...cap, credentialTypes: e.target.value })} required />
           <TextAreaField label="Purpose" value={cap.purpose} onChange={(e) => setCap({ ...cap, purpose: e.target.value })} maxLength={500} required />
+          {cap.type === "ISSUER" && (
+            <TextField label="Issuer identifier (did:web)" hint="The organization's own did:web, for example did:web:university.example. The legal approval and the signing key are checked separately." value={cap.issuerDid} onChange={(e) => setCap({ ...cap, issuerDid: e.target.value })} required />
+          )}
           {cap.type === "VERIFIER" && (
             <>
               <TextField label="Client identifier" value={cap.clientId} onChange={(e) => setCap({ ...cap, clientId: e.target.value })} required />
               <TextAreaField label="Exact redirect URIs (one per line)" hint="Exact HTTPS URIs; no wildcards or fragments." value={cap.redirectUris} onChange={(e) => setCap({ ...cap, redirectUris: e.target.value })} required />
             </>
           )}
-          <Button type="submit" size="sm" variant="secondary" disabled={!cap.credentialTypes.trim() || cap.purpose.trim().length < 2}>Request capability</Button>
+          <Button type="submit" size="sm" variant="secondary" disabled={!cap.credentialTypes.trim() || cap.purpose.trim().length < 2 || (cap.type === "ISSUER" && !/^did:web:\S+$/.test(cap.issuerDid.trim()))}>Request capability</Button>
         </form>
       )}
       {canAudit && <OrganizationAuditPanel organizationId={orgId} />}
