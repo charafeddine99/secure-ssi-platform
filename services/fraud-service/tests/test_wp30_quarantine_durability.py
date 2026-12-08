@@ -59,5 +59,8 @@ def test_feature_history_is_keyed_by_the_pseudonym() -> None:
     store.ingest_event(event_id="e1", event_type="LOGIN_FAILED", did=subject_key(DID))
     raw = store.get_features(DID)
     pseudonym = store.get_features(subject_key(DID))
+    # The two reads happen microseconds apart, so only the elapsed time may differ.
+    elapsed = "time_since_last_action_sec"
+    assert raw.pop(elapsed) >= 0 and pseudonym.pop(elapsed) >= 0
     assert raw == pseudonym
     assert DID not in store._did_events
