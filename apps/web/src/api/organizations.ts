@@ -202,3 +202,20 @@ export async function listOrganizationAudit(orgId: string, filter: OrganizationA
   assertShape(Array.isArray(body?.items) && typeof body?.hasMore === "boolean", "organization audit page");
   return body;
 }
+
+/** TASK 20: verified organizations as governance sees them (trust-registry:read). Evidence notes never included. */
+export interface RegistryHistory { status: string; at: string }
+export interface RegistryOrganization {
+  organizationId: string;
+  legalName: string;
+  organizationType: string;
+  jurisdiction: string;
+  status: "ACTIVE" | "SUSPENDED" | "REVOKED";
+  evidence: { entitySources: string[]; representativeSources: string[]; entityVerified: boolean; representativeVerified: boolean; decidedAt: string | null };
+  history: RegistryHistory[];
+  issuers: { capabilityId: string; issuerDid: string | null; status: string; credentialTypes: string[]; registryStatus: string; history: RegistryHistory[] }[];
+  verifiers: { capabilityId: string; clientId: string | null; status: string; credentialTypes: string[]; requestedClaims: string[]; redirectUris: string[]; history: RegistryHistory[] }[];
+}
+
+export const listGovernanceRegistry = (signal?: AbortSignal) =>
+  apiRequest<RegistryOrganization[]>(`${BASE}/trust-registry/organizations`, { signal });

@@ -32,3 +32,11 @@ assert.ok(policy.includes("def request_outside_approval"), "the server checks re
 assert.ok(workspace.includes("requestedClaims: cap.requestedClaims.split"), "a verifier request sends its claims");
 assert.ok(review.includes("cap.requestedClaims"), "the trust review shows the claims");
 console.log("verifier claim minimization contract: 3 checks passed");
+
+// TASK 20: governance view of the trust registry.
+const routes = readFileSync(new URL("../../../services/identity-service/app/api/v1/organizations.py", import.meta.url), "utf8");
+assert.ok(routes.includes('@router.get("/trust-registry/organizations"'), "the governance view route exists");
+assert.ok(api.includes("/trust-registry/organizations"), "the web calls it through the gateway");
+const card = readFileSync(new URL("../src/components/ssi/GovernanceRegistryCard.tsx", import.meta.url), "utf8");
+assert.ok(!/entityEvidence\b|representativeEvidence\b|reviewerId/.test(card), "no evidence notes or reviewer ids on the page");
+console.log("governance registry contract: 3 checks passed");

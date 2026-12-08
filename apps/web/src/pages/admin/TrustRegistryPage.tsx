@@ -12,6 +12,7 @@ import { ConfirmDialog } from "../../components/ui/Dialog.tsx";
 import { IdentifierText } from "../../components/ui/IdentifierText.tsx";
 import { Badge, type BadgeTone } from "../../components/ui/StatusBadge.tsx";
 import { EmptyState } from "../../components/ui/States.tsx";
+import { GovernanceRegistryCard } from "../../components/ssi/GovernanceRegistryCard.tsx";
 import { useToast } from "../../components/ui/toastContext.ts";
 import { useAuth } from "../../context/AuthContext.ts";
 import { useAsync } from "../../lib/useAsync.ts";
@@ -31,6 +32,7 @@ export const TrustRegistryPage: React.FC = () => {
   const withStepUp = useStepUp();
   const { hasPermission } = useAuth();
   const canManage = hasPermission("trust-registry:write");
+  const canReadGovernance = hasPermission("trust-registry:read");
   const records = useAsync((signal) => fetchPublicTrustedIssuers(signal), []);
   const [did, setDid] = React.useState("");
   const [org, setOrg] = React.useState("");
@@ -150,6 +152,7 @@ export const TrustRegistryPage: React.FC = () => {
         <p>{action?.kind === "revoke" ? "Revocation is permanent. " : ""}Credentials from {action?.record.organizationName} will fail the issuer-trust check.</p>
         <TextAreaField label="Reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} required />
       </ConfirmDialog>
+      {canReadGovernance && <GovernanceRegistryCard />}
     </Page>
   );
 };
