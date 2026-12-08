@@ -8,18 +8,20 @@ from app.api.v1.dependencies import (
     get_audit_event_repository,
     bearer_scheme,
     get_authentication_service,
+    get_email_verification_service,
     get_login_throttle,
     get_notification_dispatcher,
     get_security_notifier,
     require_permission,
 )
+from app.application.services.email_verification_service import EmailVerificationService
 from app.application.services.security_notifications import NoticeKind, SecurityNotifier
 from app.infrastructure.auth.login_throttle import LoginThrottle, login_key
 from app.application.services.authentication_service import AuthenticationService
 from app.domain.auth import AuthenticatedPrincipal
 from app.domain.exceptions import AuthenticationRequiredError
 from app.application.ports.repositories import AuditEventRepository
-from app.domain.exceptions import InvalidCredentialsError, LoginThrottledError
+from app.domain.exceptions import EmailNotVerifiedError, InvalidCredentialsError, LoginThrottledError
 from app.domain.persistence import AuditEvent, AuditEventType
 from app.infrastructure.persistence.mappers import new_object_id
 from app.domain.permissions import Permission
@@ -110,6 +112,7 @@ def create_access_token(
     throttle: LoginThrottle = Depends(get_login_throttle),
     notifier: SecurityNotifier = Depends(get_security_notifier),
     dispatcher: Any = Depends(get_notification_dispatcher),
+    verification: EmailVerificationService = Depends(get_email_verification_service),
 ) -> TokenResponse:
     # The username is hashed: a mistyped password in that field must not be stored.
     subject = login_key(request.username)
@@ -133,6 +136,12 @@ def create_access_token(
             dispatcher.submit(_warn_owner_of_failed_sign_ins, service, notifier, request.username)
         raise
     throttle.record_success(subject)
+    # P-01: an account registered under required e-mail verification signs in only after confirming its
+    # address. The password was right, so this answer reveals nothing new; the session just made ends.
+    if verification.required and verification.blocks_sign_in(session.principal.id):
+        service.revoke_subject(session.principal.id, reason="email_not_verified")
+        _audit_login(audit_events, AuditEventType.LOGIN_REFUSED_EMAIL_NOT_VERIFIED, subject, session.principal.id)
+        raise EmailNotVerifiedError()
     _audit_login(audit_events, AuditEventType.LOGIN_SUCCESS, subject, session.principal.id)
     response.headers["Cache-Control"] = "no-store"
     response.headers["Pragma"] = "no-cache"

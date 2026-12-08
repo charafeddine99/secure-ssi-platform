@@ -142,6 +142,30 @@ class PasswordResetRateLimitedError(AccountSecurityError):
     message = "Too many reset requests for this address. Try again later."
 
 
+class EmailVerificationUnavailableError(AccountSecurityError):
+    status_code = 503
+    code = "EMAIL_VERIFICATION_UNAVAILABLE"
+    message = "E-mail verification is required but e-mail cannot be sent on this deployment."
+
+
+class EmailVerificationTokenInvalidError(AccountSecurityError):
+    status_code = 400
+    code = "EMAIL_VERIFICATION_LINK_INVALID"
+    message = "This confirmation link is invalid, already used or expired. Ask for a new one."
+
+
+class EmailVerificationRateLimitedError(AccountSecurityError):
+    status_code = 429
+    code = "EMAIL_VERIFICATION_RATE_LIMITED"
+    message = "Too many confirmation e-mails for this address. Try again later."
+
+
+class EmailNotVerifiedError(AccountSecurityError):
+    status_code = 403
+    code = "EMAIL_NOT_VERIFIED"
+    message = "Confirm your e-mail address with the link we sent you, then sign in."
+
+
 class PasswordPolicyError(AccountSecurityError):
     status_code = 422
     code = "PASSWORD_POLICY_FAILED"

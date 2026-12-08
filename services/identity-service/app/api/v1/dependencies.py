@@ -143,6 +143,16 @@ from app.application.services.security_notifications import (
     SecurityNotifier,
 )
 from app.config.email_settings import EmailSettings, load_email_settings
+from app.application.services.email_verification_service import (
+    EMAIL_VERIFICATION_REQUESTS_COLLECTION,
+    EMAIL_VERIFICATION_STATE_COLLECTION,
+    EMAIL_VERIFICATION_TOKENS_COLLECTION,
+    EmailVerificationService,
+)
+from app.config.email_verification_settings import (
+    EmailVerificationSettings,
+    load_email_verification_settings,
+)
 from app.config.password_reset_settings import (
     PasswordResetSettings,
     load_password_reset_settings,
@@ -1051,6 +1061,7 @@ def get_login_throttle(
 _EMAIL_SETTINGS = load_email_settings()
 _EMAIL_SENDER = build_email_sender(_EMAIL_SETTINGS)
 _PASSWORD_RESET_SETTINGS = load_password_reset_settings()
+_EMAIL_VERIFICATION_SETTINGS = load_email_verification_settings()
 _NOTIFICATION_DISPATCHER = NotificationDispatcher()
 
 
@@ -1064,6 +1075,10 @@ def get_email_sender() -> EmailSender:
 
 def get_password_reset_settings() -> PasswordResetSettings:
     return _PASSWORD_RESET_SETTINGS
+
+
+def get_email_verification_settings() -> EmailVerificationSettings:
+    return _EMAIL_VERIFICATION_SETTINGS
 
 
 def get_notification_dispatcher() -> Any:
@@ -1088,6 +1103,7 @@ def get_security_notifier(
         find_username=find_username,
         clock=clock,
         link_minutes=reset_settings.token_ttl_seconds // 60,
+        verification_hours=max(1, _EMAIL_VERIFICATION_SETTINGS.token_ttl_seconds // 3600),
     )
 
 
@@ -1120,6 +1136,24 @@ def get_password_reset_service(
         state=state,
         users=users,
         hasher=hasher,
+        clock=clock,
+    )
+
+
+def get_email_verification_service(
+    manager: MongoConnectionManager = Depends(get_mongo_connection_manager),
+    users: UserRepository = Depends(get_user_repository),
+    settings: EmailVerificationSettings = Depends(get_email_verification_settings),
+    email: EmailSettings = Depends(get_email_settings),
+    clock: Clock = Depends(get_clock),
+) -> EmailVerificationService:
+    return EmailVerificationService(
+        settings=settings,
+        email_available=email.deliverable,
+        tokens=manager.database[EMAIL_VERIFICATION_TOKENS_COLLECTION],
+        requests=manager.database[EMAIL_VERIFICATION_REQUESTS_COLLECTION],
+        state=manager.database[EMAIL_VERIFICATION_STATE_COLLECTION],
+        users=users,
         clock=clock,
     )
 

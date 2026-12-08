@@ -4,7 +4,9 @@ Holders register themselves. Issuers and Verifiers apply, and an administrator
 decides, because those roles act for an organisation. Administrators join only
 by a one-time invitation from another administrator. The public answer is the
 same whether or not the address already exists, so it cannot probe accounts.
-E-mail ownership is not verified: no mail provider is configured.
+When e-mail verification is required (P-01; on by default in production-like environments) a new
+account cannot sign in until it confirms its address with a one-time link; confirming proves control of
+the mailbox only.
 """
 
 import logging
@@ -21,16 +23,22 @@ from pydantic import Field
 from app.api.v1.dependencies import (
     get_audit_event_repository,
     get_auth_settings,
+    get_email_verification_service,
     get_mongo_connection_manager,
+    get_notification_dispatcher,
     get_password_hasher,
+    get_security_notifier,
     get_step_up_service,
     get_user_repository,
     require_permission,
 )
 from app.application.ports.repositories import AuditEventRepository, UserRepository
+from app.application.services.email_verification_service import EmailVerificationService
+from app.application.services.security_notifications import NoticeKind, SecurityNotifier
 from app.application.services.step_up_service import StepUpService
 from app.config.environment_policy import is_production_like
 from app.domain.auth import AuthenticatedPrincipal
+from app.domain.exceptions import EmailVerificationUnavailableError
 from app.domain.password_policy import MAXIMUM_LENGTH, password_problem
 from app.domain.permissions import Permission, Role
 from app.domain.persistence import AuditEvent, AuditEventType, DuplicateEntityError, PersistedUser
@@ -49,6 +57,16 @@ _MESSAGES = {
     "issuer": "If this address can be registered, your application is waiting for an administrator.",
     "verifier": "If this address can be registered, your application is waiting for an administrator.",
     "admin": "If the invitation is valid, you can now sign in.",
+}
+# The same answer for new and existing addresses when the address has to be confirmed first.
+_CONFIRM_MESSAGES = {
+    "holder": "If this address can be registered, we sent it a link. Open the link to confirm the address, "
+              "then sign in.",
+    "issuer": "If this address can be registered, we sent it a link to confirm the address. Your application "
+              "then waits for an administrator.",
+    "verifier": "If this address can be registered, we sent it a link to confirm the address. Your application "
+                "then waits for an administrator.",
+    "admin": "If the invitation is valid, we sent a link to confirm the address. Open it, then sign in.",
 }
 
 
@@ -142,6 +160,9 @@ def register_account(
     hasher: Any = Depends(get_password_hasher),
     manager: Any = Depends(get_mongo_connection_manager),
     audit_events: AuditEventRepository = Depends(get_audit_event_repository),
+    verification: EmailVerificationService = Depends(get_email_verification_service),
+    notifier: SecurityNotifier = Depends(get_security_notifier),
+    dispatcher: Any = Depends(get_notification_dispatcher),
 ) -> RegisterResponse:
     if settings.user_provider != "mongodb":
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail="Registration needs the persistent account store.")
@@ -158,6 +179,9 @@ def register_account(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=problem)
     if payload.role in ("issuer", "verifier") and not (payload.organization and payload.purpose):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Give your organisation and why you need this role.")
+    # Fail closed: when addresses must be confirmed but no link can be sent, create no account at all.
+    if verification.required and not verification.available:
+        raise EmailVerificationUnavailableError()
     # Always hash, so a known address does not answer faster.
     password_hash = hasher.hash_password(payload.password)
     database = manager.database
@@ -169,7 +193,9 @@ def register_account(
         )
         if not claimed.matched_count:
             raise HTTPException(status.HTTP_403_FORBIDDEN, detail="This invitation is not valid.")
-    response = RegisterResponse(message=_MESSAGES[payload.role])
+    response = RegisterResponse(
+        message=(_CONFIRM_MESSAGES if verification.required else _MESSAGES)[payload.role]
+    )
     if users.get_by_username(email) is not None:
         return response
     enabled = payload.role in ("holder", "admin")
@@ -188,6 +214,11 @@ def register_account(
             "purpose": payload.purpose, "status": "PENDING", "createdAt": datetime.now(UTC),
         })
     _audit(audit_events, AuditEventType.ACCOUNT_REGISTERED if enabled else AuditEventType.ONBOARDING_REQUESTED, user.id, user.id)
+    if verification.required:
+        pending = verification.start(user)
+        _audit(audit_events, AuditEventType.EMAIL_VERIFICATION_SENT, user.id, user.id)
+        # Off the request path, so the answer takes as long for an address that already exists.
+        dispatcher.submit(notifier.notify, user.id, NoticeKind.EMAIL_VERIFICATION, link=pending.link)
     return response
 
 

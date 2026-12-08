@@ -40,6 +40,7 @@ class NoticeKind(StrEnum):
     RECOVERY_REQUESTED = "RECOVERY_REQUESTED"
     RECOVERY_COMPLETED = "RECOVERY_COMPLETED"
     SUSPICIOUS_SIGN_IN = "SUSPICIOUS_SIGN_IN"
+    EMAIL_VERIFICATION = "EMAIL_VERIFICATION"
 
 
 COOLDOWNS: dict[NoticeKind, timedelta] = {NoticeKind.SUSPICIOUS_SIGN_IN: timedelta(hours=6)}
@@ -94,6 +95,13 @@ TEMPLATES: dict[NoticeKind, tuple[str, str]] = {
         "A Guardian recovery of your wallet finished: a new wallet key replaced the old one, and every "
         "session was signed out." + _NOT_YOU,
     ),
+    NoticeKind.EMAIL_VERIFICATION: (
+        "Confirm your e-mail address for Secure SSI",
+        "Someone created a Secure SSI account with this address. To confirm the address and be able to sign "
+        "in, open this link within {hours} hours:\n\n{link}\n\nThe link works once. Confirming proves only "
+        "that you control this mailbox. If you did not create an account, ignore this message: the account "
+        "cannot be used without the link.",
+    ),
     NoticeKind.SUSPICIOUS_SIGN_IN: (
         "Many failed sign-ins on your Secure SSI account",
         "There were many failed attempts to sign in to your Secure SSI account, so further attempts are "
@@ -118,12 +126,14 @@ class SecurityNotifier:
         find_username: Callable[[str], str | None],
         clock: Callable[[], datetime],
         link_minutes: int = 30,
+        verification_hours: int = 24,
     ) -> None:
         self._sender = sender
         self._records = records
         self._find_username = find_username
         self._clock = clock
         self._link_minutes = link_minutes
+        self._verification_hours = verification_hours
 
     @property
     def provider(self) -> str:
@@ -168,6 +178,10 @@ class SecurityNotifier:
             if not link:
                 return "failed", "missing_link"
             body = body.format(link=link, minutes=self._link_minutes)
+        elif kind is NoticeKind.EMAIL_VERIFICATION:
+            if not link:
+                return "failed", "missing_link"
+            body = body.format(link=link, hours=self._verification_hours)
         try:
             self._sender.send(OutgoingEmail(to=address, subject=subject, text=body + _SIGNATURE))
         except EmailDeliveryError as error:
