@@ -329,7 +329,7 @@ services:
     restart: unless-stopped
 
   mongodb:
-    image: mongo:7
+    image: mongo:7@sha256:1f995ad6fdb93244a1addab1b58f934a0bc2f5643c38e02f5e9d7f0c7d227a7b
     # The image entrypoint only needs to fix data ownership and drop to its own user;
     # DAC_OVERRIDE lets its root ownership check read an existing data directory (0700 subfolders).
     cap_drop: [ALL]
@@ -366,7 +366,7 @@ services:
     restart: unless-stopped
 
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
     # The image entrypoint only needs to fix data ownership and drop to its own user.
     cap_drop: [ALL]
     cap_add: [CHOWN, SETUID, SETGID]
