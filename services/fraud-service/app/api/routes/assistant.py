@@ -4,6 +4,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
+from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.api.routes.intelligence import _now, _origin, _read
@@ -46,7 +47,7 @@ async def assistant_status(_principal: FraudPrincipal = Depends(require_admin)) 
 
 
 @router.post("/ask")
-async def ask(payload: AskRequest, principal: FraudPrincipal = Depends(require_admin)) -> dict[str, Any]:
+async def ask(payload: AskRequest, principal: FraudPrincipal = Depends(require_admin)) -> Any:
     def run(store: IntelStore) -> dict[str, Any]:
         try:
             return assistant.ask(owner=principal.subject, question=payload.question, store=store,
@@ -56,12 +57,14 @@ async def ask(payload: AskRequest, principal: FraudPrincipal = Depends(require_a
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)) from error
         except AssistantRateLimitedError as error:
             raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, detail=str(error)) from error
-        except AssistantUnavailableError as error:
-            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
-                                detail={"code": error.reason, "message": "The Security Assistant cannot answer now."}) from error
 
     # Inference blocks for seconds; run it off the event loop so other requests keep moving.
-    return await run_in_threadpool(_read, run)
+    try:
+        return await run_in_threadpool(_read, run)
+    except AssistantUnavailableError as error:
+        # No answer is invented: the reason code is all the caller gets.
+        return JSONResponse(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            content={"detail": "The Security Assistant cannot answer now.", "code": error.reason})
 
 
 @router.get("/conversation")
