@@ -55,11 +55,11 @@ export const ScanQrPage: React.FC = () => {
         const sessionId = hasRequestUri(scanned.value)
           ? (await resolveOid4vpRequestLink(scanned.value)).sessionId
           : parseOid4vpRequestSessionId(scanned.value);
-        navigate(`/wallet/consent?sessionId=${encodeURIComponent(sessionId)}`);
+        navigate(`/wallet/consent?sessionId=${encodeURIComponent(sessionId)}&via=scan`);
         return;
       }
       if (scanned.kind === "handoff") {
-        navigate(`/wallet/consent?sessionId=${encodeURIComponent(scanned.request)}`);
+        navigate(`/wallet/consent?sessionId=${encodeURIComponent(scanned.request)}&via=scan`);
         return;
       }
       setParseError(scanned.reason);

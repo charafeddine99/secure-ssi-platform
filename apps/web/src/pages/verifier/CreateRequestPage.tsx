@@ -12,6 +12,7 @@ import { PolicyBanner, VerificationMatrix } from "../../components/ssi/Verificat
 import { describeError, isApiError } from "../../lib/http.ts";
 import { formatDateTime, humanize, renderClaimValue } from "../../lib/format.ts";
 import { REQUEST_PROFILES } from "./verifierLogic.ts";
+import { sameDeviceLink } from "../../utils/verifierTrust.ts";
 
 function sessionTone(status: string): BadgeTone {
   if (status === "VERIFIED") return "success";
@@ -29,6 +30,9 @@ export const CreateRequestPage: React.FC = () => {
   const [error, setError] = React.useState<string | null>(null);
   const [session, setSession] = React.useState<Oid4vpSession | null>(null);
   const [pollError, setPollError] = React.useState<string | null>(null);
+  // QR relay defence (A): the same-device link is the default; a QR code only for a screen the verifier controls.
+  const [showQr, setShowQr] = React.useState(false);
+  const [copied, setCopied] = React.useState(false);
   const profile = REQUEST_PROFILES[type];
 
   const poll = React.useCallback(async (current: Oid4vpSession) => {
@@ -118,7 +122,24 @@ export const CreateRequestPage: React.FC = () => {
           <div className="row row-cards row-deck">
             <div className="col-md-5">
               <Card className="h-100" title="Share with the holder" actions={<Badge tone={sessionTone(session.status)}>{humanize(session.status)}</Badge>}>
-                {session.status === "PENDING" ? <><QrPanel value={session.qrPayload || session.deepLinkUri} label="OID4VP presentation request" />{!session.handoffUri && <Alert tone="warning" className="mt-3" title="Not for a phone camera">No public address is configured, so this code holds an openid4vp:// link. A phone camera cannot open it. Paste the link into Receive or share in the wallet.</Alert>}</> : <p className="text-secondary mb-0">This request is closed.</p>}
+                {session.status !== "PENDING" ? <p className="text-secondary mb-0">This request is closed.</p> : (
+                  <>
+                    <div className="small fw-semibold mb-1">Link for your website or app (same device)</div>
+                    <p className="small text-secondary mb-2">Put this link behind a button on your own site. A holder who opens it on the same phone or computer goes straight to the wallet, and the wallet checks that they came from your registered domain.</p>
+                    <code className="d-block small text-break mb-2" aria-label="same-device request link">{sameDeviceLink(session.sessionId, session.handoffUri, window.location.origin)}</code>
+                    <div className="btn-list">
+                      <Button size="sm" variant="secondary" onClick={() => { void navigator.clipboard?.writeText(sameDeviceLink(session.sessionId, session.handoffUri, window.location.origin)).then(() => setCopied(true), () => setCopied(false)); }}>{copied ? "Copied" : "Copy link"}</Button>
+                      <Button size="sm" variant="ghost" onClick={() => setShowQr((v) => !v)} aria-expanded={showQr}>{showQr ? "Hide QR code" : "Show a QR code for a screen you control"}</Button>
+                    </div>
+                    {showQr && (
+                      <div className="mt-3">
+                        <Alert tone="warning" title="Only on your own screen">Show this code only on a screen you control, such as a counter or a kiosk, while the holder stands in front of it. A code copied to another website or message can be used to trick holders into sharing with you on someone else's behalf.</Alert>
+                        <QrPanel value={session.qrPayload || session.deepLinkUri} label="OID4VP presentation request" />
+                        {!session.handoffUri && <Alert tone="warning" className="mt-3" title="Not for a phone camera">No public address is configured, so this code holds an openid4vp:// link. A phone camera cannot open it. Paste the link into Receive or share in the wallet.</Alert>}
+                      </div>
+                    )}
+                  </>
+                )}
               </Card>
             </div>
             <div className="col-md-7">
@@ -129,7 +150,7 @@ export const CreateRequestPage: React.FC = () => {
                   <div className="btn-list">
                     <Button variant="secondary" size="sm" onClick={() => poll(session)} icon={<IconRefresh aria-hidden="true" />}>Refresh</Button>
                     {session.status === "PENDING" && <Button variant="ghost" size="sm" onClick={() => { void cancelOid4vpSession(session.sessionId).then(() => poll(session), (e: unknown) => setPollError(describeError(e))); }}>Cancel request</Button>}
-                    <Button variant="ghost" size="sm" onClick={() => { setSession(null); setPollError(null); }}>New request</Button>
+                    <Button variant="ghost" size="sm" onClick={() => { setSession(null); setPollError(null); setShowQr(false); setCopied(false); }}>New request</Button>
                   </div>
                 )}
               >

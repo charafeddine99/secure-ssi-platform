@@ -1,3 +1,4 @@
+import { parseVerifierTrust, type VerifierTrust } from "../utils/verifierTrust.ts";
 import { ApiError, apiRequest, assertShape, isApiError } from "../lib/http.ts";
 
 export type PolicyResult = "ACCEPTED" | "REJECTED";
@@ -38,7 +39,10 @@ export interface Oid4vpSession {
   disclosedClaims: Record<string, unknown> | null;
 }
 
-export type Oid4vpHolderRequest = Omit<Oid4vpSession, "verificationResult" | "disclosedClaims" | "rejectionReason">;
+export type Oid4vpHolderRequest = Omit<Oid4vpSession, "verificationResult" | "disclosedClaims" | "rejectionReason"> & {
+  /** Trust registry facts about the verifier (server-decided); UNKNOWN when missing. */
+  verifierTrust: VerifierTrust;
+};
 
 function bool(value: unknown): boolean {
   return value === true;
@@ -121,12 +125,11 @@ export async function resolveOid4vpRequestLink(link: string): Promise<{ sessionI
 }
 
 export async function getOid4vpHolderRequest(sessionId: string): Promise<Oid4vpHolderRequest> {
-  const session = parseSession(
-    await apiRequest<unknown>(`/api/v1/oid4vp/requests/${encodeURIComponent(sessionId)}/holder-request`),
-  );
+  const raw = await apiRequest<unknown>(`/api/v1/oid4vp/requests/${encodeURIComponent(sessionId)}/holder-request`);
+  const session = parseSession(raw);
   const { verificationResult: _v, disclosedClaims: _d, rejectionReason: _r, ...request } = session;
   void _v; void _d; void _r;
-  return request;
+  return { ...request, verifierTrust: parseVerifierTrust((raw as Record<string, unknown> | null)?.verifierTrust) };
 }
 
 export interface Oid4vpDcqlMatch {

@@ -3,6 +3,7 @@ import { Navigate, useSearchParams } from "react-router-dom";
 import { Page } from "../../components/ui/PageHeader.tsx";
 import { Alert } from "../../components/ui/Alert.tsx";
 import { ButtonLink } from "../../components/ui/Button.tsx";
+import { arrivalFromHandoff, arrivalToQuery } from "../../utils/verifierTrust.ts";
 
 const REQUEST = /^session_[A-Za-z0-9_-]{16,80}$/;
 
@@ -16,7 +17,9 @@ export const PresentRequestHandoff: React.FC = () => {
   const [params] = useSearchParams();
   const request = params.get("request") ?? "";
   if (REQUEST.test(request)) {
-    return <Navigate to={`/wallet/consent?sessionId=${encodeURIComponent(request)}`} replace />;
+    // How the holder arrived (same-device link or QR code) drives the relay warnings on the consent page.
+    const arrival = arrivalFromHandoff(params.get("via"), document.referrer, window.location.origin);
+    return <Navigate to={`/wallet/consent?sessionId=${encodeURIComponent(request)}${arrivalToQuery(arrival)}`} replace />;
   }
   return (
     <Page title="This request cannot be opened">
