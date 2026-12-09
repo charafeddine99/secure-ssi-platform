@@ -66,9 +66,37 @@ EVENT_MAP = {
     "PLATFORM_BACKUP_VERIFIED": "backup.verified",
     "PLATFORM_BACKUP_VERIFY_FAILED": "backup.verify_failed",
     "PLATFORM_RESTORE_PREVIEWED": "restore.previewed",
+    # WP-33: account security, organizations and key state (fraud ruleset 1.2 knows these types).
+    "LOGIN_THROTTLED": "auth.login.throttled",
+    "LOGIN_REFUSED_EMAIL_NOT_VERIFIED": "auth.login.unverified_email",
+    "TOKEN_REJECTED": "auth.token.rejected",
+    "PASSWORD_CHANGED": "auth.password.changed",
+    "PASSWORD_RESET_REQUESTED": "auth.password_reset.requested",
+    "PASSWORD_RESET_COMPLETED": "auth.password_reset.completed",
+    "AUTHENTICATOR_BOUND": "auth.authenticator.bound",
+    "AUTHENTICATOR_UNBOUND": "auth.authenticator.unbound",
+    "PRESENTATION_RECONCILIATION_FAILED": "presentation.reconciliation_failed",
+    "WALLET_LOCKED": "wallet.locked",
+    "WALLET_DISABLED": "wallet.disabled",
+    "MANAGED_KEY_CREATION_FAILED": "key.creation_failed",
+    "MANAGED_KEY_SUSPENDED": "key.suspended",
+    "MANAGED_KEY_REVOKED": "key.revoked",
+    "KEY_DESTRUCTION_SCHEDULED": "key.destruction_scheduled",
+    "KEY_RECONCILIATION_FAILED": "key.reconciliation_failed",
+    "PLATFORM_BACKUP_EXPIRED": "backup.expired",
+    "ORGANIZATION_APPLIED": "organization.applied",
+    "ORGANIZATION_DECIDED": "organization.decided",
+    "MEMBERSHIP_INVITED": "membership.invited",
+    "MEMBERSHIP_JOINED": "membership.joined",
+    "MEMBERSHIP_CHANGED": "membership.changed",
+    "CAPABILITY_REQUESTED": "capability.requested",
+    "CAPABILITY_DECIDED": "capability.decided",
 }
-_LOGIN_TYPES = ("LOGIN_SUCCESS", "LOGIN_FAILURE")
-_ATTRIBUTES = {"policy_result": "policy_result", "reason": "reason_code", "reason_code": "reason_code"}
+# Sign-in events name the account as their subject; everything else names it as the actor.
+_LOGIN_TYPES = ("LOGIN_SUCCESS", "LOGIN_FAILURE", "LOGIN_THROTTLED", "LOGIN_REFUSED_EMAIL_NOT_VERIFIED")
+_ORG_ID = re.compile(r"^[A-Za-z0-9_-]{8,76}$")
+_ATTRIBUTES = {"policy_result": "policy_result", "reason": "reason_code", "reason_code": "reason_code",
+               "decision": "action", "method": "action"}
 
 
 def pseudonym(key: bytes, kind: str, value: str | None) -> str | None:
@@ -91,6 +119,9 @@ def to_security_event(document: dict[str, Any], *, key: bytes, origin: str) -> d
         if name in metadata and _CODE.fullmatch(str(metadata[name]))
     }
     is_login = document["eventType"] in _LOGIN_TYPES
+    # Tenant scope comes only from what the identity service itself wrote into the audit record.
+    organization = metadata.get("organizationId")
+    organization_ref = f"org:{organization}" if isinstance(organization, str) and _ORG_ID.fullmatch(organization) else None
     return {
         "event_id": f'audit:{document["_id"]}',
         "occurred_at": occurred.isoformat(),
@@ -101,6 +132,7 @@ def to_security_event(document: dict[str, Any], *, key: bytes, origin: str) -> d
         "actor_ref": pseudonym(key, "actor", document.get("subjectId") if is_login else document.get("actorId")),
         "resource_ref": None if is_login else pseudonym(key, "res", document.get("subjectId")),
         "correlation_ref": pseudonym(key, "corr", document.get("correlationId")),
+        "organization_ref": organization_ref,
         "attributes": attributes,
     }
 
