@@ -17,6 +17,7 @@ import {
 } from "../../api/intelligence.ts";
 import { fetchFraudStats } from "../../api/admin.ts";
 import { RiskStatusValue } from "./RiskStatusValue.tsx";
+import { SecurityAssistantPanel } from "../../components/ssi/SecurityAssistantPanel.tsx";
 import { Grid, Page } from "../../components/ui/PageHeader.tsx";
 import { Card, Stat, Table } from "../../components/ui/Card.tsx";
 import { Alert } from "../../components/ui/Alert.tsx";
@@ -39,6 +40,7 @@ const TABS = [
   ["incidents", "Incidents"],
   ["model", "Model and data"],
   ["rules", "Rules"],
+  ["assistant", "Assistant"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -480,6 +482,7 @@ export const SecurityIntelligencePage: React.FC = () => {
         {tab === "incidents" && <Incidents origin={origin} />}
         {tab === "model" && <ModelView origin={origin} />}
         {tab === "rules" && <Rules />}
+        {tab === "assistant" && <SecurityAssistantPanel origin={origin} hours={hours} />}
       </React.Fragment>
     </Page>
   );
