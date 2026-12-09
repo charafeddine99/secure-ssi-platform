@@ -33,6 +33,8 @@ class SecurityEvent(BaseModel):
     resource_type: _Code | None = None
     resource_ref: _Ref | None = None
     correlation_ref: _Ref | None = None
+    # Server-derived tenant scope: the producing service sets it, never a client.
+    organization_ref: _Ref | None = None
     attributes: dict[str, _Code] = Field(default_factory=dict, max_length=6)
 
     @field_validator("event_type")

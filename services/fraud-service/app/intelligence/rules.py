@@ -5,7 +5,7 @@ ATT&CK ids are a reference vocabulary, not a claim of detection coverage.
 
 from dataclasses import dataclass, field
 
-RULESET_VERSION = "ssi-rules-1.1"
+RULESET_VERSION = "ssi-rules-1.2"
 SUSPICIOUS = "SUSPICIOUS_ACTIVITY"
 SUSPECTED = "SUSPECTED_ATTACK"
 
@@ -43,6 +43,13 @@ RULES: tuple[Rule, ...] = (
     Rule("AUTH-03", "Sign-in success right after a failure burst", "Authentication abuse", SUSPECTED, "HIGH", "MEDIUM",
          ("auth.login.success",), "actor_ref", 5, 600, counted=("auth.login.failure",), attack=("T1110", "T1078"),
          explanation="A success after at least five failures in ten minutes suggests a guessed password. The owner may also have remembered it."),
+    Rule("AUTH-04", "Account sign-in throttled repeatedly", "Authentication abuse", SUSPICIOUS, "MEDIUM", "MEDIUM",
+         ("auth.login.throttled",), "actor_ref", 3, 900, attack=("T1110",),
+         explanation="Sign-in for one account was throttled three times in fifteen minutes. A script or a confused user can do this."),
+    Rule("ACC-01", "Authenticator removed soon after a password reset", "Account takeover", SUSPECTED, "HIGH", "MEDIUM",
+         ("auth.authenticator.unbound",), "actor_ref", 1, 86400, counted=("auth.password_reset.completed",),
+         attack=("T1098", "T1556"),
+         explanation="An account removed a passkey within a day of resetting its password. The owner may be tidying up; an attacker with the mailbox may be locking them out."),
     Rule("MFA-01", "Repeated failed step-up", "MFA abuse", SUSPICIOUS, "MEDIUM", "MEDIUM",
          ("auth.stepup.failure",), "actor_ref", 3, 300, attack=("T1621",),
          explanation="Three failed step-up attempts by one account in five minutes."),
