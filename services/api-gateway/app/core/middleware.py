@@ -119,6 +119,10 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
             "/api/v1/oid4vci/credential",
             "/api/v1/identity/credentials/sign",
             "/api/v1/recovery/request",
+            # WP-33: biometric frames are large and every check runs a model.
+            "/api/v1/biometric/challenges",
+            "/api/v1/biometric/enrollment",
+            "/api/v1/biometric/verifications",
             "/api/v1/fraud/quarantine",
         )
         return any(path.startswith(prefix) for prefix in sensitive_prefixes)

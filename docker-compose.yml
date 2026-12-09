@@ -30,6 +30,7 @@ services:
       FRAUD_SERVICE_URL: ${FRAUD_SERVICE_URL:-http://fraud-service:8000}
       GATEWAY_TRUSTED_PROXY_HOST: ${GATEWAY_TRUSTED_PROXY_HOST:-web}
       RECOVERY_SERVICE_URL: ${RECOVERY_SERVICE_URL:-http://recovery-service:8000}
+      BIOMETRIC_SERVICE_URL: ${BIOMETRIC_SERVICE_URL:-http://biometric-service:8000}
       FRAUD_INTERNAL_SERVICE_TOKEN: ${FRAUD_INTERNAL_SERVICE_TOKEN:-local-dev-fraud-service-token-not-for-production}
       SECURITY_EVENT_PSEUDONYM_KEY: ${SECURITY_EVENT_PSEUDONYM_KEY:-local-dev-security-event-pseudonym-key-not-for-production}
       SECURITY_EVENT_ORIGIN: ${SECURITY_EVENT_ORIGIN:-OPERATIONAL}
@@ -246,9 +247,14 @@ services:
       INTEL_ANALYTICS_ORIGIN: ${INTEL_ANALYTICS_ORIGIN:-OPERATIONAL}
       FRAUD_QUARANTINE_STORE_PATH: ${FRAUD_QUARANTINE_STORE_PATH:-/var/lib/secure-ssi/fraud/quarantine.json}
       FRAUD_CORS_ORIGINS: ${FRAUD_CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173,http://localhost:5178,http://127.0.0.1:5178}
+      # Read-only Security Assistant (WP-33). Off unless set to "ollama" and the "llm" profile is running.
+      SECURITY_ASSISTANT_PROVIDER: ${SECURITY_ASSISTANT_PROVIDER:-none}
+      SECURITY_ASSISTANT_URL: ${SECURITY_ASSISTANT_URL:-http://security-llm:11434}
+      SECURITY_ASSISTANT_MODEL: ${SECURITY_ASSISTANT_MODEL:-qwen2.5:1.5b}
     depends_on:
       identity-service:
         condition: service_healthy
+    networks: [default, llm]
     ports: ["127.0.0.1:8002:8000"]
     volumes:
       - fraud_state:/var/lib/secure-ssi/fraud
@@ -308,6 +314,9 @@ services:
       RECOVERY_RECONCILIATION_BATCH_SIZE: ${RECOVERY_RECONCILIATION_BATCH_SIZE:-100}
       RECOVERY_RECONCILIATION_LEASE_SECONDS: ${RECOVERY_RECONCILIATION_LEASE_SECONDS:-30}
       RECOVERY_RECONCILIATION_STALE_SECONDS: ${RECOVERY_RECONCILIATION_STALE_SECONDS:-60}
+      # Face check for recovery (WP-33): verifies tickets from biometric-service; empty = face check unavailable.
+      BIOMETRIC_RESULT_SECRET: ${BIOMETRIC_RESULT_SECRET:-}
+      RECOVERY_FACE_UNVERIFIED_EXTRA_SECONDS: ${RECOVERY_FACE_UNVERIFIED_EXTRA_SECONDS:-259200}
     depends_on:
       identity-service:
         condition: service_healthy
@@ -349,6 +358,9 @@ services:
       MONGO_INTEL_DATABASE: ${MONGO_INTEL_DATABASE:-secure_security_intel}
       MONGO_INTEL_USERNAME: ${MONGO_INTEL_USERNAME:-intel_app}
       MONGO_INTEL_PASSWORD: ${MONGO_INTEL_PASSWORD:-change-me-intel}
+      MONGO_BIOMETRIC_DATABASE: ${MONGO_BIOMETRIC_DATABASE:-secure_biometric}
+      MONGO_BIOMETRIC_USERNAME: ${MONGO_BIOMETRIC_USERNAME:-biometric_app}
+      MONGO_BIOMETRIC_PASSWORD: ${MONGO_BIOMETRIC_PASSWORD:-change-me-biometric}
       MONGO_LEDGER_USERNAME: ${MONGO_LEDGER_USERNAME:-}
       MONGO_LEDGER_PASSWORD: ${MONGO_LEDGER_PASSWORD:-}
       MONGO_BACKUP_READER_USERNAME: ${MONGO_BACKUP_READER_USERNAME:-}
@@ -387,9 +399,105 @@ services:
       retries: 5
     restart: unless-stopped
 
+  # WP-33 face check for account recovery. Opt-in: docker compose --profile biometric up -d.
+  # Processing biometric data needs a KVKK review and an independent PAD evaluation before production;
+  # the service refuses to start in production without both references. See docs/biometric-recovery.md.
+  biometric-service:
+    build: ./services/biometric-service
+    profiles: [biometric]
+    environment:
+      BIOMETRIC_ENABLED: ${BIOMETRIC_ENABLED:-false}
+      BIOMETRIC_ENVIRONMENT: ${BIOMETRIC_ENVIRONMENT:-development}
+      BIOMETRIC_MONGO_URI: ${BIOMETRIC_MONGO_URI:-mongodb://biometric_app:${MONGO_BIOMETRIC_PASSWORD:-change-me-biometric}@mongodb:27017/secure_biometric?authSource=secure_biometric}
+      BIOMETRIC_TEMPLATE_KEY: ${BIOMETRIC_TEMPLATE_KEY:-}
+      BIOMETRIC_RESULT_SECRET: ${BIOMETRIC_RESULT_SECRET:-}
+      BIOMETRIC_STEP_UP_REQUIRED: ${BIOMETRIC_STEP_UP_REQUIRED:-true}
+      BIOMETRIC_DPIA_REFERENCE: ${BIOMETRIC_DPIA_REFERENCE:-}
+      BIOMETRIC_PAD_EVALUATION_REFERENCE: ${BIOMETRIC_PAD_EVALUATION_REFERENCE:-}
+      BIOMETRIC_MATCH_THRESHOLD: ${BIOMETRIC_MATCH_THRESHOLD:-0.363}
+      BIOMETRIC_RETENTION_DAYS: ${BIOMETRIC_RETENTION_DAYS:-730}
+      IDENTITY_SERVICE_URL: ${IDENTITY_SERVICE_URL:-http://identity-service:8000}
+    depends_on:
+      identity-service:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+    # No host port: reached only through the API gateway.
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  # WP-33 local language model for the read-only Security Assistant. Opt-in: docker compose --profile llm up -d.
+  # Only fraud-service can reach it, over an internal network with no route out; no host port; no tools.
+  security-llm:
+    image: ollama/ollama:latest@sha256:8079c3b9ed3c128e1eb2f5f59157f5ad895b7050eb8a9fcd4c06f496b282c3fd
+    profiles: [llm]
+    user: "65534:65534"
+    environment:
+      HOME: /tmp
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_MODELS: /models
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_KEEP_ALIVE: 30m
+      OLLAMA_NOPRUNE: "1"
+    volumes:
+      - security_llm_models:/models:ro
+    networks: [llm]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,size=256m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 4g
+    cpus: 4
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # One-off model download (profile llm-setup) from the Ollama registry into the models volume.
+  # The only LLM container with an outbound route; it exits when the pull finishes.
+  security-llm-pull:
+    image: ollama/ollama:latest@sha256:8079c3b9ed3c128e1eb2f5f59157f5ad895b7050eb8a9fcd4c06f496b282c3fd
+    profiles: [llm-setup]
+    environment:
+      OLLAMA_MODELS: /models
+      SECURITY_ASSISTANT_MODEL: ${SECURITY_ASSISTANT_MODEL:-qwen2.5:1.5b}
+    entrypoint: ["sh", "-c", "ollama serve >/dev/null 2>&1 & sleep 3 && ollama pull \"$$SECURITY_ASSISTANT_MODEL\" && chmod -R a+rX /models"]
+    volumes:
+      - security_llm_models:/models
+    networks: [llm-egress]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER, DAC_OVERRIDE]
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+
+networks:
+  default: {}
+  llm:
+    internal: true
+  llm-egress: {}
+
 volumes:
   mongodb_data:
   redis_data:
   identity_backups:
   identity_ledger_anchor:
   fraud_state:
+  security_llm_models:

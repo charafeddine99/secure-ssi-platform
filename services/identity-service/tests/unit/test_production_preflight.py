@@ -297,3 +297,22 @@ def test_template_domains_never_count_as_https_origins() -> None:
         result = outcomes({**GOOD, "IDENTITY_WEBAUTHN_ORIGIN": origin, "IDENTITY_WEB_ORIGIN": origin})
         assert result["WebAuthn origin uses HTTPS"] == FAIL
         assert result["web origin uses HTTPS"] == FAIL
+
+
+def test_biometric_face_check_is_reported_off_by_default_and_gated_when_on() -> None:
+    off = outcomes(GOOD)
+    assert off["face check is off (BIOMETRIC_ENABLED is not true)"] == PASS
+    on = outcomes({**GOOD, "BIOMETRIC_ENABLED": "true"})
+    assert on["KVKK review / DPIA recorded (BIOMETRIC_DPIA_REFERENCE)"] == BLOCKED
+    assert on["independent PAD evaluation recorded (BIOMETRIC_PAD_EVALUATION_REFERENCE)"] == BLOCKED
+    assert on["BIOMETRIC_TEMPLATE_KEY is 32 bytes of base64"] == FAIL
+    assert on["BIOMETRIC_RESULT_SECRET set, at least 32 characters, not a placeholder"] == FAIL
+    assert on["MONGO_BIOMETRIC_PASSWORD set, at least 20 characters, not a placeholder"] == FAIL
+    ready = outcomes({
+        **GOOD, "BIOMETRIC_ENABLED": "true", "BIOMETRIC_DPIA_REFERENCE": "DPIA-2027-01",
+        "BIOMETRIC_PAD_EVALUATION_REFERENCE": "PAD-LAB-REPORT-7", "BIOMETRIC_TEMPLATE_KEY": "QUFB" * 10 + "QUE=",
+        "BIOMETRIC_RESULT_SECRET": "Res" + "q7" * 20, "MONGO_BIOMETRIC_PASSWORD": "Bio" + "w3" * 10,
+    })
+    assert all(v == PASS for k, v in ready.items() if "BIOMETRIC" in k or "biometric" in k or "DPIA" in k or "PAD" in k)
+    assert outcomes({**GOOD, "BIOMETRIC_ENABLED": "true", "BIOMETRIC_STEP_UP_REQUIRED": "false"})[
+        "biometric enrollment requires step-up"] == FAIL

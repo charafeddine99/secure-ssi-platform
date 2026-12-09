@@ -34,6 +34,7 @@ _ROUTE_GROUPS = (
     ("/api/v1/oid4vci", "oid4vci"),
     ("/api/v1/oid4vp", "oid4vp"),
     ("/api/v1/recovery", "recovery"),
+    ("/api/v1/biometric", "biometric"),
     ("/api/v1/guardians", "recovery"),
     ("/api/v1/fraud", "fraud"),
     ("/api/v1/identity", "identity"),

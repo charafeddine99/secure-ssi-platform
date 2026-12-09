@@ -47,6 +47,22 @@ if (intelDatabaseName && intelUsername && intelPassword) {
   }
 }
 
+// Biometric templates (KVKK special category): their own database and principal, so no other
+// service can read them. Optional: only stacks that run the biometric profile set these.
+const biometricDatabaseName = process.env.MONGO_BIOMETRIC_DATABASE;
+const biometricUsername = process.env.MONGO_BIOMETRIC_USERNAME;
+const biometricPassword = process.env.MONGO_BIOMETRIC_PASSWORD;
+if (biometricDatabaseName && biometricUsername && biometricPassword) {
+  const biometricDatabase = db.getSiblingDB(biometricDatabaseName);
+  if (!biometricDatabase.getUser(biometricUsername)) {
+    biometricDatabase.createUser({
+      user: biometricUsername,
+      pwd: biometricPassword,
+      roles: [{ role: "readWrite", db: biometricDatabaseName }],
+    });
+  }
+}
+
 // Revocation ledger: a separate database whose application principal can read
 // and append but has no update or delete action, so the database itself refuses
 // a rewrite of history. Optional, to keep older deployments working.

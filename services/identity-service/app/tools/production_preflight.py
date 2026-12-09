@@ -48,7 +48,8 @@ from app.infrastructure.auth.login_throttle import load_login_throttle_settings
 PASS, FAIL, WARNING, BLOCKED, NOT_VERIFIABLE = "PASS", "FAIL", "WARNING", "BLOCKED_NEEDS_OWNER", "NOT_VERIFIABLE"
 CATEGORIES = (
     "Environment", "Secrets", "Authentication", "MFA", "Throttling", "Organization authorization", "HTTPS/TLS",
-    "Email", "KMS/HSM", "MongoDB", "Backup/Restore", "Audit", "Docker", "Deployment configuration",
+    "Email", "KMS/HSM", "MongoDB", "Backup/Restore", "Audit", "Docker", "Biometric (face check for recovery)",
+    "Deployment configuration",
 )
 
 # Things only the owner can establish. ``--confirm <item>`` records the owner's statement.
@@ -435,6 +436,33 @@ class Preflight:
         self.add(cat, "service images run as a non-root user (Dockerfile USER)", NOT_VERIFIABLE, critical=False,
                  note="python services set USER 10001; check the web and database images separately")
 
+    def biometric(self) -> None:
+        """WP-33 face check for recovery: special-category data, so its release gate is checked here too."""
+        cat = "Biometric (face check for recovery)"
+        if not _flag(self.values, "BIOMETRIC_ENABLED"):
+            self.add(cat, "face check is off (BIOMETRIC_ENABLED is not true)", PASS, critical=False)
+            return
+        for name, what in (("BIOMETRIC_DPIA_REFERENCE", "KVKK review / DPIA"),
+                           ("BIOMETRIC_PAD_EVALUATION_REFERENCE", "independent PAD evaluation")):
+            value = self.values.get(name, "").strip()
+            self.add(cat, f"{what} recorded ({name})", PASS if value and not _placeholder(value) else BLOCKED,
+                     note="" if value else "owner/legal deliverable; the service refuses to start without it")
+        raw = self.values.get("BIOMETRIC_TEMPLATE_KEY", "").strip()
+        try:
+            size = len(base64.b64decode(raw, validate=True)) if raw else 0
+        except (binascii.Error, ValueError):
+            size = -1
+        self.ok(cat, "BIOMETRIC_TEMPLATE_KEY is 32 bytes of base64", size == 32, note="missing or not 32 bytes")
+        secret = self.values.get("BIOMETRIC_RESULT_SECRET", "")
+        self.ok(cat, "BIOMETRIC_RESULT_SECRET set, at least 32 characters, not a placeholder",
+                len(secret) >= 32 and not _placeholder(secret), note="recovery cannot verify face results")
+        password = self.values.get("MONGO_BIOMETRIC_PASSWORD", "")
+        self.ok(cat, "MONGO_BIOMETRIC_PASSWORD set, at least 20 characters, not a placeholder",
+                len(password) >= 20 and not _placeholder(password), note="docker-compose falls back to a known default")
+        self.ok(cat, "biometric enrollment requires step-up",
+                self.values.get("BIOMETRIC_STEP_UP_REQUIRED", "true").strip().casefold() != "false",
+                note="BIOMETRIC_STEP_UP_REQUIRED=false")
+
     def deployment(self) -> None:
         cat = "Deployment configuration"
         self.ok(cat, "fixture users disabled in the file", self.values.get(
@@ -459,6 +487,7 @@ class Preflight:
         self.backup()
         self.audit()
         self.docker(compose)
+        self.biometric()
         self.deployment()
         return self.checks
 

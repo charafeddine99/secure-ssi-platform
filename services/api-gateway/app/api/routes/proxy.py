@@ -5,7 +5,7 @@ from typing import Any
 from datetime import datetime, timezone
 import httpx
 from fastapi import APIRouter, Request, Response, status
-from app.core.config import CORS_ORIGINS, IDENTITY_SERVICE_URL, FRAUD_SERVICE_URL, RECOVERY_SERVICE_URL
+from app.core.config import BIOMETRIC_SERVICE_URL, CORS_ORIGINS, IDENTITY_SERVICE_URL, FRAUD_SERVICE_URL, RECOVERY_SERVICE_URL
 from app.core.session import (
     CLIENT_HEADER,
     clear_session_cookie,
@@ -427,6 +427,28 @@ async def proxy_recovery(path: str, request: Request):
         if fallback_resp.status_code != 404:
             return fallback_resp
     return resp
+
+# 3.05 Biometric Service Proxy (face check for recovery; optional)
+_BIOMETRIC_PATH = re.compile(r"(status|consent|challenges|enrollment|verifications)")
+
+
+@router.api_route("/biometric/{path:path}", methods=["GET", "POST", "DELETE"])
+async def proxy_biometric(path: str, request: Request):
+    normalized = path.strip("/")
+    correlation_id = getattr(request.state, "correlation_id", str(uuid.uuid4()))
+    if not _BIOMETRIC_PATH.fullmatch(normalized):
+        return error_response("NOT_FOUND", "Unknown biometric endpoint.", status.HTTP_404_NOT_FOUND, correlation_id)
+    resp = await forward_request(f"{BIOMETRIC_SERVICE_URL}/api/v1/biometric/{normalized}", request)
+    if resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE and b"SERVICE_UNAVAILABLE" in resp.body:
+        # The optional service is not running here: say so in the shape the web app reads.
+        return Response(
+            content=json.dumps({"detail": "Face check is not offered on this server.", "code": "BIOMETRIC_UNAVAILABLE"}).encode(),
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            media_type="application/json",
+            headers={"X-Correlation-ID": correlation_id, "Cache-Control": "no-store"},
+        )
+    return resp
+
 
 # 3.1 Direct Guardians Proxy
 @router.api_route("/guardians", methods=["GET", "POST"])
