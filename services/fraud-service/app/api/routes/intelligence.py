@@ -144,6 +144,54 @@ async def list_incidents(
     return _read(lambda store: {"origin": selected, "items": [_incident(r) for r in store.incident_rows(selected, limit, offset)]})
 
 
+def _event(row: dict[str, Any]) -> dict[str, Any]:
+    kind = EVENT_TYPES.get(row.get("event_type", ""))
+    described = {"category": kind.category, "outcome": kind.outcome, "severity": kind.severity} if kind else {}
+    return _iso({**row, **described})
+
+
+@router.get("/events")
+async def list_events(
+    hours: int = Query(24, ge=1, le=720),
+    event_type: list[str] | None = Query(None, max_length=10),
+    organization_ref: str | None = Query(None, pattern=r"^org:[A-Za-z0-9_-]{8,76}$"),
+    limit: int = Query(100, ge=1, le=200),
+    origin: Origin | None = None,
+    _principal: FraudPrincipal = Depends(require_admin),
+) -> dict[str, Any]:
+    """Drill-down to source events. Read-only; events hold pseudonyms and codes, never raw identifiers."""
+    unknown = sorted(set(event_type or ()) - set(EVENT_TYPES))
+    if unknown:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unknown event type.")
+    selected = _origin(origin)
+    since = _now() - timedelta(hours=hours)
+
+    def view(store: IntelStore) -> dict[str, Any]:
+        items = store.event_rows(selected, since, event_types=event_type, organization_ref=organization_ref, limit=limit)
+        return {"origin": selected, "window_hours": hours, "since": since.isoformat(), "limit": limit,
+                "truncated": len(items) >= limit, "items": [_event(row) for row in items]}
+
+    return _read(view)
+
+
+@router.get("/incidents/{incident_id}")
+async def get_incident(
+    incident_id: str,
+    _principal: FraudPrincipal = Depends(require_admin),
+) -> dict[str, Any]:
+    """One incident with the source events it was built from (the newest refs it keeps)."""
+
+    def view(store: IntelStore) -> dict[str, Any]:
+        row = store.get_incident(incident_id)
+        if row is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Incident not found.")
+        events = [_event(event) for event in store.events_by_id(row.get("event_refs", []))]
+        missing = len(row.get("event_refs", [])) - len(events)
+        return {**_incident(row), "events": events, "events_expired": max(missing, 0)}
+
+    return _read(view)
+
+
 @router.post("/incidents/{incident_id}/transition")
 async def transition_incident(
     incident_id: str,

@@ -14,6 +14,13 @@ from app.intelligence.rules import RULES_BY_TRIGGER, RULESET_VERSION, Rule
 logger = logging.getLogger(__name__)
 
 RETENTION_DAYS = 90
+MAX_EVENT_PAGE = 200
+#: The only stored fields a reader gets back. Everything in an event is already pseudonymous and code-shaped.
+EVENT_FIELDS = (
+    "event_id", "schema_version", "occurred_at", "ingested_at", "source_service", "source_component", "event_type",
+    "origin", "count", "actor_role", "actor_ref", "source_ref", "resource_type", "resource_ref", "correlation_ref",
+    "organization_ref", "attributes",
+)
 MAX_EVENT_REFS = 50
 OPEN_STATUSES = ("NEW", "TRIAGED", "CONFIRMED", "MITIGATING")
 TRANSITIONS = {
@@ -182,6 +189,21 @@ class IntelStore:
 
     def incident_rows(self, origin: str, limit: int, offset: int = 0) -> list[dict[str, Any]]:
         return list(self.incidents.find({"origin": origin}).sort("last_observed_at", DESCENDING).skip(offset).limit(limit))
+
+    def event_rows(self, origin: str, since: datetime, *, event_types: list[str] | None = None,
+                   organization_ref: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        """Source events for drill-down, newest first. Filters are exact matches, never patterns."""
+        query: dict[str, Any] = {"origin": origin, "occurred_at": {"$gte": since}}
+        if event_types:
+            query["event_type"] = {"$in": list(event_types)}
+        if organization_ref:
+            query["organization_ref"] = organization_ref
+        rows = self.events.find(query).sort("occurred_at", DESCENDING).limit(min(limit, MAX_EVENT_PAGE))
+        return [{key: row[key] for key in EVENT_FIELDS if key in row} for row in rows]
+
+    def events_by_id(self, event_ids: list[str]) -> list[dict[str, Any]]:
+        rows = self.events.find({"_id": {"$in": list(event_ids)[:MAX_EVENT_REFS]}}).sort("occurred_at", DESCENDING)
+        return [{key: row[key] for key in EVENT_FIELDS if key in row} for row in rows]
 
     def get_incident(self, incident_id: str) -> dict[str, Any] | None:
         return self.incidents.find_one({"_id": incident_id})
