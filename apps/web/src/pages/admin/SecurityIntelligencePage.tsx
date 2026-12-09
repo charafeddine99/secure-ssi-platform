@@ -1,6 +1,7 @@
 import React from "react";
 import { IconRefresh } from "@tabler/icons-react";
 import {
+  fetchIncidentDetail,
   fetchIncidents,
   fetchIntelAnomalies,
   fetchIntelHealth,
@@ -263,12 +264,46 @@ const Anomalies: React.FC<{ origin: Origin | null }> = ({ origin }) => {
   );
 };
 
+/** Loads the source events of one incident only when asked: read-only, pseudonyms and codes only. */
+const IncidentEvents: React.FC<{ incidentId: string }> = ({ incidentId }) => {
+  const detail = useAsync(() => fetchIncidentDetail(incidentId), [incidentId]);
+  return (
+    <AsyncView state={detail} onRetry={detail.reload} loadingLabel="Loading source events" errorTitle="Source events are unavailable">
+      {(data) => (
+        <>
+          {data.events_expired > 0 && (
+            <p className="small text-secondary">{data.events_expired} referenced events are past retention and no longer stored.</p>
+          )}
+          {data.events.length === 0 ? <EmptyState title="No source events" description="The events behind this incident are no longer stored." /> : (
+            <Table caption={`Source events of incident ${data.rule_id}`} stackBelow="md" inCard={false}>
+              <thead><tr><th scope="col">Time</th><th scope="col">Event</th><th scope="col">Service</th><th scope="col">Outcome</th><th scope="col">Actor</th><th scope="col">Organization</th></tr></thead>
+              <tbody>
+              {data.events.map((e) => (
+                <tr key={e.event_id}>
+                  <td>{formatDateTime(e.occurred_at)}</td>
+                  <td><code>{e.event_type}</code>{e.origin === "SYNTHETIC_TEST" && <> <Badge tone="warning">Synthetic test</Badge></>}</td>
+                  <td>{e.source_service}</td>
+                  <td>{humanize(e.outcome ?? "UNKNOWN")}</td>
+                  <td><code className="text-break">{e.actor_ref ?? e.source_ref ?? "—"}</code></td>
+                  <td><code className="text-break">{e.organization_ref ?? "—"}</code></td>
+                </tr>
+              ))}
+              </tbody>
+            </Table>
+          )}
+        </>
+      )}
+    </AsyncView>
+  );
+};
+
 const IncidentCard: React.FC<{ incident: Incident; onChanged: () => void }> = ({ incident, onChanged }) => {
   const withStepUp = useStepUp();
   const [next, setNext] = React.useState(incident.next_statuses[0] ?? "");
   const [note, setNote] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [showEvents, setShowEvents] = React.useState(false);
   const save = async () => {
     setBusy(true);
     setError(null);
@@ -301,6 +336,12 @@ const IncidentCard: React.FC<{ incident: Incident; onChanged: () => void }> = ({
       <ol className="small mb-3">
         {incident.history.map((h, index) => <li key={index}>{formatDateTime(h.at)}: {humanize(h.status)}. {h.note}</li>)}
       </ol>
+      <div className="mb-3">
+        <Button variant="secondary" aria-expanded={showEvents} onClick={() => setShowEvents((v) => !v)}>
+          {showEvents ? "Hide source events" : "Show source events"}
+        </Button>
+      </div>
+      {showEvents && <div className="mb-3"><IncidentEvents incidentId={incident.incident_id} /></div>}
       {error && <Alert tone="danger" live="assertive" title="Not saved" className="mb-3">{error}</Alert>}
       {incident.next_statuses.length > 0 && (
         <div className="row g-2 align-items-end">

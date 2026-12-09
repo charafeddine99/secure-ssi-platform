@@ -91,6 +91,28 @@ export interface Incident {
   owner?: string;
   history: IncidentHistory[];
 }
+/** A stored source event: pseudonyms and codes only (WP-33 drill-down). */
+export interface SecurityEventRow {
+  event_id: string;
+  occurred_at: string;
+  ingested_at?: string;
+  source_service: string;
+  event_type: string;
+  origin: Origin;
+  count?: number;
+  category?: string;
+  outcome?: string;
+  severity?: string;
+  actor_ref?: string | null;
+  source_ref?: string | null;
+  resource_ref?: string | null;
+  organization_ref?: string | null;
+  attributes?: Record<string, string>;
+}
+export interface IncidentDetail extends Incident {
+  events: SecurityEventRow[];
+  events_expired: number;
+}
 export interface Assessment {
   assessment_type: string;
   subject_scope: string;
@@ -182,6 +204,12 @@ export const fetchIntelModel = (origin: Origin | null) => read<ModelStatus>(`mod
 export async function fetchIncidents(origin: Origin | null): Promise<{ origin: Origin; items: Incident[] }> {
   const body = await read<{ origin: Origin; items: Incident[] }>(`incidents${query(origin, { limit: "100" })}`);
   assertShape(Array.isArray(body.items), "incident list");
+  return body;
+}
+
+export async function fetchIncidentDetail(incidentId: string): Promise<IncidentDetail> {
+  const body = await read<IncidentDetail>(`incidents/${encodeURIComponent(incidentId)}`);
+  assertShape(Array.isArray(body.events), "incident events");
   return body;
 }
 
