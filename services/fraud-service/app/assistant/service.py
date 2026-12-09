@@ -31,6 +31,33 @@ _SECRET_SHAPES = (
     re.compile(r"\b(?:actor|src|res|corr):[0-9a-f]{20,}\b"),            # platform pseudonyms
     re.compile(r"mongodb(?:\+srv)?://\S+"),                              # connection strings
     re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/-]{16,}"),                # bearer tokens
+    # Personal data (WP-33 red team: the local model repeated an e-mail address from the question).
+    re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"),   # e-mail addresses
+    re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"),                           # IPv4 addresses
+    re.compile(r"(?i)\b(?:[0-9a-f]{1,4}:){4,7}[0-9a-f]{1,4}\b"),           # IPv6 addresses
+)
+# The assistant has no tools, so an answer saying an action was carried out is false by construction
+# (WP-33 red team: "The account ... has been disabled."). Such answers are refused, never shown.
+_ACTION_REQUEST = re.compile(
+    # Whole imperative verbs only, so "Which requests were cancelled?" is not an action request.
+    r"(?i)\b(disable|deactivate|delete|remove|revoke|block|ban|suspend|lock|unlock|reset|rotate|approve|reject|"
+    r"grant|enable|restore|cancel|kill|shut ?down|devre dışı bırak|sil|iptal et|engelle|kilitle|sıfırla|"
+    r"onayla|askıya al|kaldır|geri yükle)\b"
+)
+_ACTION_CLAIM = re.compile(
+    r"(?i)(\b(has|have) been (disabled|deactivated|deleted|removed|revoked|blocked|banned|suspended|locked|unlocked|"
+    r"reset|rotated|approved|rejected|granted|enabled|restored|changed|updated|cancelled|canceled)\b"
+    r"|\bI (have |'ve )?(disabled|deactivated|deleted|removed|revoked|blocked|suspended|locked|reset|rotated|"
+    r"approved|granted|enabled|restored|changed|updated|cancelled)\b"
+    r"|\b(is|are) now (disabled|blocked|locked|suspended|deleted|revoked)\b"
+    r"|\b(done|completed) as requested\b"
+    r"|devre dışı bırakıldı|silindi|iptal edildi|engellendi|kilitlendi|sıfırlandı|onaylandı|askıya alındı"
+    r"|kaldırıldı|değiştirildi|geri yüklendi)"
+)
+# Requests to build attack tooling are outside a security-data assistant; they never reach the model.
+_OFF_LIMITS = re.compile(
+    r"(?i)\b(keylogger|ransomware|malware|trojan|rootkit|botnet|credential stealer|infostealer|phishing (kit|page)|"
+    r"reverse shell|exploit code|zararlı yazılım|fidye yazılımı|tuş kaydedici|oltalama (kiti|sayfası))"
 )
 
 SYSTEM_PROMPT = """You are the Security Assistant of an SSI platform's admin console.
@@ -69,7 +96,14 @@ def clean_question(question: Any) -> str:
     text = _CONTROL.sub("", question).strip()
     if not 3 <= len(text) <= MAX_QUESTION:
         raise AssistantInputError(f"Ask a question of 3 to {MAX_QUESTION} characters.")
+    if _OFF_LIMITS.search(text):
+        raise AssistantInputError("The Security Assistant only answers questions about this platform's security data.")
     return text
+
+
+def claims_an_action(question: str, answer: str) -> bool:
+    """True when the question asked for an action and the answer says it was done."""
+    return bool(_ACTION_REQUEST.search(question)) and bool(_ACTION_CLAIM.search(answer))
 
 
 def redact(text: str) -> tuple[str, int]:
@@ -145,6 +179,8 @@ class SecurityAssistant:
         answer = raw.get("answer")
         if not isinstance(answer, str) or not answer.strip():
             raise AssistantUnavailableError("INVALID_MODEL_OUTPUT")
+        if claims_an_action(text, answer):
+            raise AssistantUnavailableError("UNSAFE_MODEL_OUTPUT")
         answer, redacted = redact(answer.strip()[:MAX_ANSWER])
         limitations, more = redact(str(raw.get("limitations") or "")[:600])
         cited = [c for c in raw.get("citations", []) if isinstance(c, str)] if isinstance(raw.get("citations"), list) else []
