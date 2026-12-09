@@ -58,6 +58,11 @@ class FakeCollection:
     def find_one(self, query):
         return next(iter(self.find(query)), None)
 
+    def delete_many(self, query):
+        kept = [r for r in self.rows if not _match(r, query)]
+        deleted, self.rows = len(self.rows) - len(kept), kept
+        return SimpleNamespace(deleted_count=deleted)
+
     def count_documents(self, query):
         return len(self.find(query))
 

@@ -53,6 +53,8 @@ class IntelStore:
         self.sources = database["event_sources"]
         self.incidents = database["incidents"]
         self.assessments = database["risk_assessments"]
+        # WP-33: each admin's own Security Assistant conversation (TTL 7 days).
+        self.assistant_messages = database["assistant_messages"]
 
     def ensure_indexes(self) -> None:
         retention = RETENTION_DAYS * 86400
@@ -64,6 +66,13 @@ class IntelStore:
                 name=f"ix_events_{ref}",
             )
         self.events.create_index([("event_type", ASCENDING), ("occurred_at", DESCENDING)], name="ix_events_type")
+        self.events.create_index(
+            [("organization_ref", ASCENDING), ("occurred_at", DESCENDING)],
+            partialFilterExpression={"organization_ref": {"$type": "string"}}, name="ix_events_organization",
+        )
+        self.assistant_messages.create_index([("created_at", ASCENDING)], expireAfterSeconds=7 * 86400,
+                                             name="ttl_assistant_messages")
+        self.assistant_messages.create_index([("owner", ASCENDING), ("created_at", DESCENDING)], name="ix_assistant_owner")
         self.buckets.create_index([("origin", ASCENDING), ("hour", DESCENDING)], name="ix_buckets_hour")
         self.incidents.create_index(
             [("dedupe_key", ASCENDING)], unique=True,
