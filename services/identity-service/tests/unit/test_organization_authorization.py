@@ -119,6 +119,38 @@ def test_pending_capability_does_not_count(platform: Platform) -> None:
         platform.service.acting_scope(BOB, ISSUE)
 
 
+# ------------------------------------------------------------------ verifier profile (QR relay defence)
+def test_a_registered_verifier_is_named_with_its_official_domain(platform: Platform) -> None:
+    org = platform.org(ALICE, "Uni", client_id="verify.uni.example")
+    platform.db[ORGANIZATIONS].update_one({"_id": org}, {"$set": {"officialDomain": "uni.example"}})
+    assert platform.service.verifier_profile(org) == {
+        "status": "REGISTERED", "name": "Uni", "officialDomain": "uni.example", "organizationId": org}
+
+
+def test_the_website_host_stands_in_for_a_missing_official_domain(platform: Platform) -> None:
+    org = platform.org(ALICE, "Uni", client_id="verify.uni.example")
+    platform.db[ORGANIZATIONS].update_one({"_id": org}, {"$set": {"website": "https://www.Uni.example/about"}})
+    assert platform.service.verifier_profile(org)["officialDomain"] == "www.uni.example"
+
+
+def test_an_organization_without_an_active_verifier_capability_is_not_active(platform: Platform) -> None:
+    org = platform.org(ALICE, "Uni", issuer_did=UNI_DID)
+    assert platform.service.verifier_profile(org)["status"] == "NOT_ACTIVE"
+
+
+@pytest.mark.parametrize("status", ["SUSPENDED", "REVOKED"])
+def test_a_suspended_or_revoked_verifier_is_not_active(platform: Platform, status: str) -> None:
+    org = platform.org(ALICE, "Uni", client_id="verify.uni.example")
+    platform.db[ORGANIZATIONS].update_one({"_id": org}, {"$set": {"status": status}})
+    assert platform.service.verifier_profile(org)["status"] == "NOT_ACTIVE"
+
+
+@pytest.mark.parametrize("owner", [None, "a" * 24, "org_doesnotexist01"])
+def test_a_personal_or_unknown_owner_is_not_registered(platform: Platform, owner: str | None) -> None:
+    assert platform.service.verifier_profile(owner) == {
+        "status": "NOT_REGISTERED", "name": None, "officialDomain": None, "organizationId": None}
+
+
 @pytest.mark.parametrize("status", ["SUBMITTED", "REJECTED", "SUSPENDED", "REVOKED"])
 def test_only_an_active_organization_issues_or_verifies(platform: Platform, status: str) -> None:
     org = platform.org(ALICE, "Uni", issuer_did=UNI_DID, client_id="verify.uni.example")

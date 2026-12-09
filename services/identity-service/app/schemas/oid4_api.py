@@ -170,6 +170,15 @@ class VerificationSessionListResponse(Oid4ApiModel):
     has_more: bool
 
 
+class VerifierTrustResponse(Oid4ApiModel):
+    """Trust registry facts about the organization behind a request, shown before consent."""
+
+    status: str  # REGISTERED, NOT_ACTIVE, NOT_REGISTERED or UNKNOWN (registry unavailable)
+    name: str | None = None
+    official_domain: str | None = None
+    organization_id: str | None = None
+
+
 class HolderOid4vpRequestResponse(Oid4ApiModel):
     """Protocol request context returned to an authenticated Holder wallet."""
 
@@ -188,6 +197,7 @@ class HolderOid4vpRequestResponse(Oid4ApiModel):
     expires_at: datetime
     purpose: str
     requested_fields: list[str] = Field(default_factory=list)
+    verifier_trust: VerifierTrustResponse | None = None
 
 class RecordConsentRequest(Oid4ApiModel):
     decision: str = Field(

@@ -454,6 +454,27 @@ class OrganizationService:
         self.access(principal, organization_id, OrgPermission.ORGANIZATION_READ)
         return list(self._db[CAPABILITIES].find({"organizationId": organization_id}))
 
+    def verifier_profile(self, owner_id: str | None) -> dict[str, Any]:
+        """What a holder is told about the verifier behind a presentation request (QR relay defence).
+
+        REGISTERED only for an ACTIVE organization with an ACTIVE verifier capability in the trust registry.
+        A request owned by a personal account (legacy scope) is NOT_REGISTERED; a suspended or revoked
+        organization or capability is NOT_ACTIVE. Only public registry facts are returned.
+        """
+        organization = (self._db[ORGANIZATIONS].find_one({"_id": owner_id})
+                        if isinstance(owner_id, str) and owner_id.startswith("org_") else None)
+        if organization is None:
+            return {"status": "NOT_REGISTERED", "name": None, "officialDomain": None, "organizationId": None}
+        capability = self._db[CAPABILITIES].find_one(
+            {"organizationId": organization["_id"], "type": CapabilityType.VERIFIER.value,
+             "status": CapabilityStatus.ACTIVE.value})
+        active = organization.get("status") == OrganizationStatus.ACTIVE.value and capability is not None
+        domain = organization.get("officialDomain")
+        if not domain and organization.get("website"):
+            domain = (urlsplit(organization["website"]).hostname or "").casefold() or None
+        return {"status": "REGISTERED" if active else "NOT_ACTIVE", "name": organization.get("legalName"),
+                "officialDomain": domain, "organizationId": organization["_id"]}
+
     # ---------------------------------------------------------------- platform review
     def review_queue(self, status: str) -> list[dict[str, Any]]:
         return list(self._db[ORGANIZATIONS].find({"status": OrganizationStatus(status).value}).sort("createdAt", 1).limit(200))

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from typing import Any
 import re
@@ -25,6 +26,8 @@ from app.application.services.presentation_service import HolderPresentationServ
 from app.domain.auth import AuthenticatedPrincipal
 from app.domain.permissions import Permission, Role
 from app.api.v1.org_scope import VerifierScope, verifier_scope
+from app.api.v1.organizations import get_organization_service
+from app.application.services.organization_service import OrganizationService
 from app.domain.oid4vp import (
     SessionNotFoundError,
     SessionExpiredError,
@@ -51,6 +54,7 @@ from app.schemas.oid4_api import (
     WalletOid4vpConsentRequest,
     CreateWalletOid4vpPresentationRequest,
     HolderOid4vpRequestResponse,
+    VerifierTrustResponse,
     VerificationSessionListResponse,
     ResolveRequestUriRequest,
     ResolveRequestUriResponse,
@@ -59,6 +63,7 @@ from app.schemas.oid4_api import (
 _SESSION_HANDLE = re.compile(r"^session_[A-Za-z0-9_-]{8,128}$")
 
 _PUBLIC_ORIGIN = load_public_origin_settings()
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/oid4vp", tags=["oid4vp"])
 
 
@@ -346,6 +351,17 @@ def get_verification_session(
     )
 
 
+def _verifier_trust(organizations: OrganizationService, owner_id: str | None) -> VerifierTrustResponse:
+    """Registry facts for the consent screen; UNKNOWN (never REGISTERED) if the registry cannot be read."""
+    try:
+        profile = organizations.verifier_profile(owner_id)
+    except Exception:  # noqa: BLE001 - a registry outage must not look like a trusted verifier
+        logger.warning("Verifier trust lookup failed for a presentation request.")
+        return VerifierTrustResponse(status="UNKNOWN")
+    return VerifierTrustResponse(status=profile["status"], name=profile["name"],
+                                 official_domain=profile["officialDomain"], organization_id=profile["organizationId"])
+
+
 @router.get(
     "/requests/{session_id}/holder-request",
     response_model=HolderOid4vpRequestResponse,
@@ -358,6 +374,7 @@ def get_holder_oid4vp_request(
         require_permission(Permission.PRESENTATIONS_CREATE)
     ),
     service: Oid4vpService = Depends(get_oid4vp_service),
+    organizations: OrganizationService = Depends(get_organization_service),
 ) -> HolderOid4vpRequestResponse:
     if Role.HOLDER not in principal.roles:
         raise HTTPException(
@@ -398,6 +415,7 @@ def get_holder_oid4vp_request(
         expires_at=session.expires_at,
         purpose=session.purpose,
         requested_fields=list(session.requested_fields),
+        verifier_trust=_verifier_trust(organizations, session.owner_user_id),
     )
 
 @router.post(
