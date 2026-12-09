@@ -43,6 +43,10 @@ try {
   const workspace = readFileSync(new URL("../src/pages/OrganizationsPage.tsx", import.meta.url), "utf8");
   check(workspace.includes('membership.roles.includes("ORG_AUDITOR")') && workspace.includes("<OrganizationAuditPanel"), "admins and auditors see the panel");
   const panel = readFileSync(new URL("../src/components/ssi/OrganizationAuditPanel.tsx", import.meta.url), "utf8");
+  for (const type of ["VC_SIGNED", "VC_VERIFIED", "PRESENTATION_REJECTED"]) {
+    check(panel.includes(`${type}:`), `the panel labels ${type}`);
+  }
+  check(panel.includes('case "ORGANIZATION"'), "the organization's own service has its own actor label");
   check(!/userId|username|email/i.test(panel.replace(/address/g, "")), "the panel shows no account ids or addresses");
   console.log(`organization audit contract: ${checks} checks passed`);
 } finally {

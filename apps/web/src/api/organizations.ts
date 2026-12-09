@@ -144,11 +144,13 @@ export const decideCapability = (capabilityId: string, decision: string, note: s
 export const ORGANIZATION_AUDIT_EVENT_TYPES = [
   "ORGANIZATION_APPLIED", "ORGANIZATION_DECIDED", "MEMBERSHIP_INVITED", "MEMBERSHIP_JOINED",
   "MEMBERSHIP_CHANGED", "CAPABILITY_REQUESTED", "CAPABILITY_DECIDED",
+  // TASK 13: linked by the server through the organization's own did:web and verification sessions.
+  "VC_SIGNED", "VC_VERIFIED", "PRESENTATION_REJECTED",
 ] as const;
 export type OrganizationAuditEventType = typeof ORGANIZATION_AUDIT_EVENT_TYPES[number];
 
 export interface OrganizationAuditActor {
-  kind: "MEMBER" | "FORMER_MEMBER" | "PLATFORM" | "UNKNOWN";
+  kind: "MEMBER" | "FORMER_MEMBER" | "PLATFORM" | "ORGANIZATION" | "UNKNOWN";
   reference: string | null;
   roles: string[];
 }

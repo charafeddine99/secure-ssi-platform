@@ -19,11 +19,15 @@ const EVENT_LABEL: Record<string, string> = {
   MEMBERSHIP_CHANGED: "Membership changed",
   CAPABILITY_REQUESTED: "Capability requested",
   CAPABILITY_DECIDED: "Capability reviewed",
+  VC_SIGNED: "Credential issued",
+  VC_VERIFIED: "Presentation accepted",
+  PRESENTATION_REJECTED: "Presentation rejected",
 };
 
 function actorText(actor: OrganizationAuditActor): string {
   switch (actor.kind) {
     case "PLATFORM": return "Platform trust review";
+    case "ORGANIZATION": return "This organization (issuer or verifier service)";
     case "UNKNOWN": return "Outside this organization";
     case "FORMER_MEMBER": return `Former member ${actor.reference ?? ""} (${actor.roles.join(", ")})`;
     default: return `Member ${actor.reference ?? ""} (${actor.roles.join(", ")})`;
