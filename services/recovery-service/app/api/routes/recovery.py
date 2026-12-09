@@ -12,6 +12,7 @@ from app.application.services.recovery_service import RecoveryService
 from app.domain.auth import RecoveryPrincipal
 from app.schemas.recovery_api import (
     ApiError,
+    FaceCheckSubmission,
     GuardianDecisionRequest,
     RecoveryApprovalResponse,
     RecoveryCreateRequest,
@@ -183,6 +184,23 @@ def get_oversight_case(
     return RecoveryOversightDetailResponse(
         case=RecoveryOversightCaseResponse.from_domain(request),
         timeline=[RecoveryTimelineEventResponse.from_domain(item) for item in events],
+    )
+
+
+@router.post(
+    "/requests/{request_id}/face-check",
+    response_model=RecoveryRequestResponse,
+    responses=_ERRORS,
+)
+def submit_face_check(
+    request_id: Annotated[str, Path(pattern=_REQUEST_PATTERN)],
+    payload: FaceCheckSubmission,
+    principal: RecoveryPrincipal = Depends(get_current_principal),
+    service: RecoveryService = Depends(get_recovery_service),
+) -> RecoveryRequestResponse:
+    """A matching-face ticket from the biometric service removes the extra wait; nothing else changes."""
+    return RecoveryRequestResponse.from_domain(
+        service.accept_face_check(principal, request_id, payload.ticket)
     )
 
 

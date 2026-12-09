@@ -71,6 +71,12 @@ class RecoverySettings:
     fraud_base_url: str = "http://fraud-service:8000"
     fraud_service_token: str = field(default="", repr=False)
     fraud_timeout_seconds: float = 2.0
+    face_unverified_extra_seconds: int = 3 * 24 * 3600
+    biometric_result_secret: str = field(default="", repr=False)
+
+    @property
+    def face_check_available(self) -> bool:
+        return len(self.biometric_result_secret) >= 32
 
     def __post_init__(self) -> None:
         if is_production_like(self.environment):
@@ -81,6 +87,10 @@ class RecoverySettings:
             raise RecoveryConfigurationError("Recovery authentication secrets are too short.")
         if len(self.envelope_master_key) != 32:
             raise RecoveryConfigurationError("Recovery envelope key must be 32 bytes.")
+        if not 3600 <= self.face_unverified_extra_seconds <= 30 * 24 * 3600:
+            raise RecoveryConfigurationError("Face check extra wait must be between 1 hour and 30 days.")
+        if self.biometric_result_secret and len(self.biometric_result_secret) < 32:
+            raise RecoveryConfigurationError("BIOMETRIC_RESULT_SECRET must be at least 32 characters.")
         if not 0 <= self.jwt_clock_skew_seconds <= 60:
             raise RecoveryConfigurationError("Recovery JWT clock skew is invalid.")
         if not 100 <= self.mongo_timeout_ms <= 60000:
@@ -237,6 +247,10 @@ def load_settings(environ: Mapping[str, str] | None = None) -> RecoverySettings:
             "RECOVERY_FRAUD_SERVICE_URL", "http://fraud-service:8000"
         ),
         fraud_service_token=values.get("FRAUD_INTERNAL_SERVICE_TOKEN", ""),
+        face_unverified_extra_seconds=_int(
+            values.get("RECOVERY_FACE_UNVERIFIED_EXTRA_SECONDS", "259200")
+        ),
+        biometric_result_secret=values.get("BIOMETRIC_RESULT_SECRET", ""),
         default_minimum_approvals=_int(
             values.get("RECOVERY_DEFAULT_MINIMUM_APPROVALS", "2")
         ),

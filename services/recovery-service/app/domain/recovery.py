@@ -87,6 +87,14 @@ class RiskHoldStatus(StrEnum):
     RELEASED = "RELEASED"
 
 
+class FaceCheckStatus(StrEnum):
+    """Face check for recovery: it can only remove an extra wait, never approve, reject or lock anything."""
+
+    NOT_REQUIRED = "NOT_REQUIRED"
+    PENDING = "PENDING"
+    PASSED = "PASSED"
+
+
 class RecoveryOperation(StrEnum):
     MANAGED_KEY_ROTATION = "MANAGED_KEY_ROTATION"
 
@@ -128,6 +136,8 @@ class RecoveryAuditEventType(StrEnum):
     RECOVERY_RECONCILED = "RECOVERY_RECONCILED"
     UNAUTHORIZED_RECOVERY_ATTEMPT = "UNAUTHORIZED_RECOVERY_ATTEMPT"
     SECRET_SHARE_VALIDATION_FAILED = "SECRET_SHARE_VALIDATION_FAILED"
+    RECOVERY_FACE_CHECK_PASSED = "RECOVERY_FACE_CHECK_PASSED"
+    RECOVERY_FACE_CHECK_REJECTED = "RECOVERY_FACE_CHECK_REJECTED"
 
 
 _TRANSITIONS: Mapping[RecoveryState, frozenset[RecoveryState]] = MappingProxyType(
@@ -303,6 +313,7 @@ class RecoveryPolicy:
     updated_at: datetime
     pending_change: Mapping[str, Any] | None = None
     pending_effective_at: datetime | None = None
+    face_check_required: bool = False
 
     def __post_init__(self) -> None:
         if not self.policy_id or not self.wallet_id or not self.owner_user_id:
@@ -343,6 +354,7 @@ class RecoveryPolicySnapshot:
     guardian_ids: tuple[str, ...]
     share_version: int
     secret_commitment: str = field(repr=False)
+    face_check_required: bool = False
 
     def __post_init__(self) -> None:
         if not 1 <= self.minimum_approvals <= len(self.guardian_ids):
@@ -500,6 +512,25 @@ class RecoveryNotification:
 
 
 @dataclass(frozen=True)
+class FaceCheck:
+    status: FaceCheckStatus = FaceCheckStatus.NOT_REQUIRED
+    passed_at: datetime | None = None
+    extra_wait_seconds: int = 0
+
+    def __post_init__(self) -> None:
+        if self.extra_wait_seconds < 0:
+            raise RecoveryValidationError("Face check wait is invalid.")
+        if (self.status is FaceCheckStatus.PASSED) != (self.passed_at is not None):
+            raise RecoveryValidationError("Face check pass time is inconsistent.")
+        if self.passed_at is not None:
+            _aware(self.passed_at, "faceCheckPassedAt")
+
+    @property
+    def pending(self) -> bool:
+        return self.status is FaceCheckStatus.PENDING
+
+
+@dataclass(frozen=True)
 class RecoveryRequest:
     request_id: str
     owner_user_id: str
@@ -514,6 +545,7 @@ class RecoveryRequest:
     updated_at: datetime
     version: int = 1
     risk: RecoveryRisk = field(default_factory=RecoveryRisk)
+    face_check: FaceCheck = field(default_factory=FaceCheck)
 
     def __post_init__(self) -> None:
         if not self.request_id or not self.owner_user_id or not self.wallet_id:
@@ -522,6 +554,12 @@ class RecoveryRequest:
         _aware(self.updated_at, "updatedAt")
         if self.version < 1 or self.session.created_at != self.created_at:
             raise RecoveryValidationError("Recovery request version is invalid.")
+
+    @property
+    def time_lock_seconds(self) -> int:
+        """Policy time-lock, plus the extra wait while a required face check has not passed."""
+        extra = self.face_check.extra_wait_seconds if self.face_check.pending else 0
+        return self.policy.time_lock_seconds + extra
 
     def transition(
         self,
@@ -638,8 +676,10 @@ def policy_hash(request: RecoveryRequest) -> str:
     what an open request means, and a proof cannot move to a different one.
     """
     snapshot = request.policy
+    bound: dict[str, Any] = {"faceCheckRequired": True} if snapshot.face_check_required else {}
     canonical = json.dumps(
         {
+            **bound,
             "requestId": request.request_id,
             "sessionId": request.session.session_id,
             "walletId": request.wallet_id,

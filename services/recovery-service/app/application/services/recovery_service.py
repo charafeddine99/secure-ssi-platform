@@ -9,6 +9,9 @@ from secrets import token_bytes, token_urlsafe
 from time import perf_counter
 from typing import Any
 
+import jwt
+from jwt.exceptions import InvalidTokenError
+
 from app.application.ports.managed_keys import ManagedKeyRecoveryGateway
 from app.application.ports.repositories import RecoveryRepository
 from app.application.ports.secret_sharing import (
@@ -23,6 +26,8 @@ from app.application.services.guardian_proof import (
 from app.core.config import RecoverySettings
 from app.domain.auth import Permission, RecoveryPrincipal
 from app.domain.recovery import (
+    FaceCheck,
+    FaceCheckStatus,
     Guardian,
     GuardianStatus,
     RecoveryApproval,
@@ -48,6 +53,7 @@ from app.domain.recovery import (
     RecoverySecretShareMetadata,
     RecoverySession,
     RecoveryState,
+    RecoveryStateError,
     RecoveryValidationError,
     RiskHoldStatus,
     SecretShareError,
@@ -93,7 +99,12 @@ _POLICY_FIELDS = {
     "maximumAttempts": "maximum_attempts",
     "cooldownSeconds": "cooldown_seconds",
     "allowCancellation": "allow_cancellation",
+    "faceCheckRequired": "face_check_required",
 }
+FACE_TICKET_ISSUER = "secure-ssi-biometric"
+FACE_TICKET_AUDIENCE = "secure-ssi-recovery"
+FACE_TICKET_PURPOSE = "recovery-face-check"
+_FACE_TICKET_CLAIMS = ["iss", "aud", "sub", "rid", "purpose", "result", "jti", "iat", "exp"]
 
 
 def _policy_fields(change: Any) -> dict[str, Any]:
@@ -107,6 +118,7 @@ def _weakens(policy: RecoveryPolicy, requested: dict[str, Any]) -> bool:
         or requested["maximumAttempts"] > policy.maximum_attempts
         or requested["cooldownSeconds"] < policy.cooldown_seconds
         or requested["approvalWindowSeconds"] > policy.approval_window_seconds
+        or (policy.face_check_required and not requested.get("faceCheckRequired", True))
     )
 
 
@@ -623,6 +635,7 @@ class RecoveryService:
         maximum_attempts: int,
         cooldown_seconds: int,
         allow_cancellation: bool,
+        face_check_required: bool | None = None,
     ) -> RecoveryPolicy:
         principal.require(Permission.RECOVERY_POLICY_UPDATE)
         self._managed_keys.verify_wallet_owner(
@@ -643,6 +656,10 @@ class RecoveryService:
         self._apply_due_changes(wallet_id)
         existing = self._repository.get_policy(wallet_id)
         now = self._now()
+        if face_check_required is None:  # older clients leave the setting as it is
+            face_check_required = bool(existing and existing.face_check_required)
+        if face_check_required and not self._settings.face_check_available:
+            raise RecoveryValidationError("Face check is not available on this server.")
         requested = {
             "minimumApprovals": minimum_approvals,
             "maximumGuardians": maximum_guardians,
@@ -652,6 +669,7 @@ class RecoveryService:
             "maximumAttempts": maximum_attempts,
             "cooldownSeconds": cooldown_seconds,
             "allowCancellation": allow_cancellation,
+            "faceCheckRequired": face_check_required,
         }
         if (
             existing is not None
@@ -692,6 +710,7 @@ class RecoveryService:
             maximum_attempts=maximum_attempts,
             cooldown_seconds=cooldown_seconds,
             allow_cancellation=allow_cancellation,
+            face_check_required=face_check_required,
             version=1 if existing is None else existing.version + 1,
             created_at=now if existing is None else existing.created_at,
             updated_at=now,
@@ -787,7 +806,18 @@ class RecoveryService:
         approval_expires_at = now + timedelta(
             seconds=policy.approval_window_seconds
         )
-        expires_at = now + timedelta(seconds=policy.recovery_expiration_seconds)
+        face_check = (
+            FaceCheck(
+                status=FaceCheckStatus.PENDING,
+                extra_wait_seconds=self._settings.face_unverified_extra_seconds,
+            )
+            if policy.face_check_required
+            else FaceCheck()
+        )
+        # The extra wait must never make a request expire before it could run.
+        expires_at = now + timedelta(
+            seconds=policy.recovery_expiration_seconds + face_check.extra_wait_seconds
+        )
         snapshot = RecoveryPolicySnapshot(
             policy_id=policy.policy_id,
             policy_version=policy.version,
@@ -801,6 +831,7 @@ class RecoveryService:
             guardian_ids=tuple(item.guardian_id for item in guardians),
             share_version=context.share_version,
             secret_commitment=split.commitment,
+            face_check_required=policy.face_check_required,
         )
         request = RecoveryRequest(
             request_id=request_id,
@@ -829,6 +860,7 @@ class RecoveryService:
             created_at=now,
             updated_at=now,
             risk=self._assess_risk(wallet_id=wallet_id, reason=reason),
+            face_check=face_check,
         )
         self._repository.save_share_set(split.shares)
         stored = self._repository.add_request(request)
@@ -857,6 +889,105 @@ class RecoveryService:
         self._metrics.increment("requests")
         self._metrics.observe("request_creation_seconds", perf_counter() - started)
         return stored
+
+    def accept_face_check(
+        self, principal: RecoveryPrincipal, request_id: str, ticket: str
+    ) -> RecoveryRequest:
+        """A matching face removes the extra wait. Anything wrong leaves the request exactly as it was."""
+        principal.require(Permission.RECOVERY_REQUEST_CREATE)
+        request = self._repository.get_request(request_id)
+        if request is None or request.owner_user_id != principal.user_id:
+            raise RecoveryNotFoundError("Recovery request was not found.")
+        if not self._settings.face_check_available:
+            raise RecoveryStateError("Face check is not available on this server.")
+        if request.session.state.terminal or not request.face_check.pending:
+            raise RecoveryStateError("No face check is waiting for this request.")
+        now = self._now()
+        try:
+            claims = jwt.decode(
+                ticket,
+                self._settings.biometric_result_secret,
+                algorithms=["HS256"],
+                audience=FACE_TICKET_AUDIENCE,
+                issuer=FACE_TICKET_ISSUER,
+                options={
+                    "require": _FACE_TICKET_CLAIMS,
+                    "strict_aud": True,
+                    # Times are checked below against this service's clock.
+                    "verify_exp": False,
+                    "verify_iat": False,
+                    "verify_nbf": False,
+                },
+            )
+            moment = now.timestamp()
+            valid = (
+                int(claims["iat"]) <= moment + 10
+                and int(claims.get("nbf", claims["iat"])) <= moment + 10
+                and moment - 10 < int(claims["exp"]) <= int(claims["iat"]) + 900
+                and claims["sub"] == principal.user_id
+                and claims["rid"] == request_id
+                and claims["purpose"] == FACE_TICKET_PURPOSE
+                and claims["result"] == "MATCH"
+                and isinstance(claims["jti"], str)
+                and 16 <= len(claims["jti"]) <= 128
+            )
+        except (InvalidTokenError, ValueError, TypeError):
+            valid = False
+        if valid and not self._repository.consume_step_up(
+            f"face-ticket:{claims['jti']}",
+            expires_at=datetime.fromtimestamp(int(claims["exp"]), UTC),
+        ):
+            valid = False
+        if not valid:
+            self._audit(
+                RecoveryAuditEventType.RECOVERY_FACE_CHECK_REJECTED,
+                aggregate_id=request_id,
+                actor_id=principal.user_id,
+                at=now,
+                discriminator=token_urlsafe(8),
+                metadata={"walletId": request.wallet_id},
+            )
+            raise RecoveryAuthorizationError("The face check result is not valid for this request.")
+        for _ in range(5):
+            current = self._repository.get_request(request_id)
+            if current is None or current.session.state.terminal or not current.face_check.pending:
+                raise RecoveryStateError("No face check is waiting for this request.")
+            session = current.session
+            executable_after = session.executable_after
+            if executable_after is not None and session.time_lock_started_at is not None:
+                executable_after = min(
+                    executable_after,
+                    session.time_lock_started_at
+                    + timedelta(seconds=current.policy.time_lock_seconds),
+                )
+            updated = replace(
+                current,
+                face_check=replace(
+                    current.face_check, status=FaceCheckStatus.PASSED, passed_at=now
+                ),
+                session=replace(session, executable_after=executable_after, updated_at=now),
+                updated_at=now,
+                version=current.version + 1,
+            )
+            try:
+                stored = self._repository.update_request(
+                    updated, expected_version=current.version
+                )
+            except RecoveryConflictError:
+                continue
+            self._audit(
+                RecoveryAuditEventType.RECOVERY_FACE_CHECK_PASSED,
+                aggregate_id=request_id,
+                actor_id=principal.user_id,
+                at=now,
+                discriminator="face-check",
+                metadata={
+                    "walletId": current.wallet_id,
+                    "score": str(claims.get("score", ""))[:8],
+                },
+            )
+            return stored
+        raise RecoveryConflictError("Concurrent updates did not converge.")
 
     def get_request(
         self, principal: RecoveryPrincipal, request_id: str
@@ -1198,7 +1329,7 @@ class RecoveryService:
                     )
                     self._metrics.increment("quorum_reached")
                     executable_after = now + timedelta(
-                        seconds=request.policy.time_lock_seconds
+                        seconds=request.time_lock_seconds
                     )
                     waiting = quorum_state.transition(
                         RecoveryState.WAITING_TIMELOCK,
@@ -1218,7 +1349,7 @@ class RecoveryService:
                         at=now,
                         discriminator="timelock",
                         metadata={
-                            "timeLockSeconds": str(request.policy.time_lock_seconds)
+                            "timeLockSeconds": str(request.time_lock_seconds)
                         },
                     )
                     self._metrics.observe(
@@ -1278,7 +1409,7 @@ class RecoveryService:
                         request.session.quorum_reached_at or request.updated_at
                     )
                     executable_after = time_lock_started_at + timedelta(
-                        seconds=request.policy.time_lock_seconds
+                        seconds=request.time_lock_seconds
                     )
                     waiting = request.transition(
                         RecoveryState.WAITING_TIMELOCK,
@@ -1299,7 +1430,7 @@ class RecoveryService:
                         discriminator="timelock",
                         metadata={
                             "timeLockSeconds": str(
-                                request.policy.time_lock_seconds
+                                request.time_lock_seconds
                             )
                         },
                     )

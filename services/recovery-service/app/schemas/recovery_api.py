@@ -152,6 +152,8 @@ class RecoveryPolicyUpsertRequest(StrictModel):
     maximum_attempts: int = Field(alias="maximumAttempts", ge=1, le=20)
     cooldown_seconds: int = Field(alias="cooldownSeconds", ge=0, le=2592000)
     allow_cancellation: bool = Field(alias="allowCancellation")
+    # Omitted by older clients: the current setting is kept.
+    face_check_required: bool | None = Field(default=None, alias="faceCheckRequired")
 
 
 class RecoveryPolicyResponse(StrictModel):
@@ -166,6 +168,7 @@ class RecoveryPolicyResponse(StrictModel):
     maximum_attempts: int = Field(alias="maximumAttempts")
     cooldown_seconds: int = Field(alias="cooldownSeconds")
     allow_cancellation: bool = Field(alias="allowCancellation")
+    face_check_required: bool = Field(alias="faceCheckRequired")
     version: int
     created_at: datetime = Field(alias="createdAt")
     updated_at: datetime = Field(alias="updatedAt")
@@ -184,6 +187,10 @@ class RecoveryPolicyResponse(StrictModel):
 class RecoveryCreateRequest(StrictModel):
     wallet_id: str = Field(alias="walletId", pattern=_WALLET_PATTERN)
     reason: RecoveryReason
+
+
+class FaceCheckSubmission(StrictModel):
+    ticket: str = Field(min_length=32, max_length=4096)
 
 
 class GuardianDecisionRequest(StrictModel):
@@ -229,6 +236,9 @@ class RecoveryRequestResponse(StrictModel):
     policy_hash: str = Field(alias="policyHash")
     risk_level: str = Field(alias="riskLevel")
     risk_status: str = Field(alias="riskStatus")
+    face_check_status: str = Field(alias="faceCheckStatus")
+    face_check_passed_at: datetime | None = Field(alias="faceCheckPassedAt")
+    face_check_extra_wait_seconds: int = Field(alias="faceCheckExtraWaitSeconds")
 
     @classmethod
     def from_domain(cls, value: RecoveryRequest) -> "RecoveryRequestResponse":
@@ -262,6 +272,9 @@ class RecoveryRequestResponse(StrictModel):
             policy_hash=policy_hash(value),
             risk_level=value.risk.level,
             risk_status=value.risk.status.value,
+            face_check_status=value.face_check.status.value,
+            face_check_passed_at=value.face_check.passed_at,
+            face_check_extra_wait_seconds=value.face_check.extra_wait_seconds,
         )
 
 

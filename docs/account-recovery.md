@@ -418,3 +418,15 @@ The recommended next feature sprint is explainable AI fraud detection as an
 advisory-only service. Separately, production readiness requires Guardian
   independent Guardian-device proof, independently delivered shares, token/MFA controls,
 transactional audit reconciliation, and a reviewed vendor KMS/HSM deployment.
+
+## Face check (optional, WP-33)
+
+A recovery policy may set `faceCheckRequired`. Requests made under it start with `faceCheck.status = PENDING` and an
+extra wait (`RECOVERY_FACE_UNVERIFIED_EXTRA_SECONDS`, default 72 h) on top of the policy time-lock; the request expiry is
+extended by the same amount. `POST /api/v1/recovery/requests/{id}/face-check` accepts a ticket from the biometric
+service (HS256 with `BIOMETRIC_RESULT_SECRET`, audience `secure-ssi-recovery`, bound to the owner and the request,
+`result=MATCH`, single use). A valid ticket removes the extra wait — before quorum or during the time-lock — and
+nothing else: guardian approvals are still required, an invalid ticket changes nothing, and a failed or missing face
+check never rejects, cancels or locks a request. Turning the setting off is a weakening change and follows the delayed
+policy-change rule; omitting the field keeps the current value. When the flag is set, `policyHash` binds
+`faceCheckRequired: true`, so guardians approve knowing the rule. See [biometric-recovery.md](biometric-recovery.md).
