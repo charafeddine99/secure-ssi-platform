@@ -6,6 +6,10 @@ COPY . .
 # Empty = same-origin /api through this image's nginx proxy (recommended).
 ARG VITE_API_BASE_URL=
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
+# WP-33 on-device face/liveness prototype: off by default. When on, the model is fetched and its SHA-256 checked.
+ARG VITE_FACE_PROTOTYPE_ENABLED=false
+ENV VITE_FACE_PROTOTYPE_ENABLED=${VITE_FACE_PROTOTYPE_ENABLED}
+RUN if [ "$VITE_FACE_PROTOTYPE_ENABLED" = "true" ]; then node scripts/fetch-face-model.mjs; fi
 RUN npm run lint
 RUN npm run build
 
