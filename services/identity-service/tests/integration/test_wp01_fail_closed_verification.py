@@ -466,6 +466,34 @@ def test_expired_credential_fails_closed():
     assert result["finalPolicyResult"] == "REJECTED"
 
 
+def _send_signed(vc: dict) -> dict:
+    from app.infrastructure.fixtures.signed_credentials import build_signed_presentation
+    token = _get_verifier_token()
+    session_id, nonce = _create_oid4vp_session(token)
+    vp_token = build_signed_presentation(vc, nonce=nonce, domain=request_object_signer().client_id)
+    _record_holder_consent(session_id, vc)
+    res = client.post("/api/v1/oid4vp/response", json={"sessionId": session_id, "vpToken": vp_token,
+                                                       "disclosedClaims": {"degree": "Bachelor of Science"}, "aiRiskScore": 10})
+    assert res.status_code == 200
+    return res.json()["result"]
+
+
+def test_an_expired_credential_is_rejected_for_expiry_not_for_its_signature():
+    """WP-33 live run: an expired but correctly signed credential was reported as 'signature invalid'."""
+    result = _send_signed(_build_valid_signed_vc(expired=True))
+    assert result["finalPolicyResult"] == "REJECTED"
+    assert result["expirationValid"] is False
+    assert result["signatureValid"] is True
+
+
+def test_a_tampered_expired_credential_still_fails_its_signature():
+    vc = _build_valid_signed_vc(expired=True)
+    vc["credentialSubject"]["degree"] = "Doctor of Philosophy"
+    result = _send_signed(vc)
+    assert result["finalPolicyResult"] == "REJECTED"
+    assert result["signatureValid"] is False
+
+
 # ==============================================================================
 # Positive Golden Path Verification Test
 # ==============================================================================

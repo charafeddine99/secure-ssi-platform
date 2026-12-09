@@ -49,11 +49,38 @@ from app.infrastructure.clients.fraud_client import (
 from app.application.services.trust_registry_service import TrustRegistryService
 # WP-08: Verification Policy Integration
 from app.domain.verification_policy import PolicyCheckName, PolicyCheckResult
+from app.domain.vc import (
+    CredentialVerificationResult,
+    VerificationCheckName,
+    VerificationCheckStatus,
+    VerificationReasonCode,
+)
 from app.application.services.verification_policy_service import VerificationPolicyEvaluator
 
 logger = logging.getLogger(__name__)
 
 _STATUS_LIST_VALID_FROM_SKEW = timedelta(seconds=5)
+
+
+def _moment_inside_validity_window(
+    result: CredentialVerificationResult | None, credential: Mapping[str, Any]
+) -> datetime | None:
+    """The window edge to re-check a signature at, when the validity window is the only failed check."""
+    if result is None:
+        return None
+    failed = [c for c in result.checks if c.status is VerificationCheckStatus.FAILED]
+    if len(failed) != 1 or failed[0].name is not VerificationCheckName.VALIDITY_WINDOW:
+        return None
+    field = {VerificationReasonCode.CREDENTIAL_EXPIRED: "validUntil",
+             VerificationReasonCode.CREDENTIAL_NOT_YET_VALID: "validFrom"}.get(failed[0].reason_code)
+    value = credential.get(field) if field else None
+    if not isinstance(value, str):
+        return None
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else None
 
 
 def _read_quarantine_status(
@@ -1347,8 +1374,14 @@ class Oid4vpService:
                     and hasattr(self._verifier._credentials, "_proofs")
                 ):
                     try:
-                        vc_res = self._verifier._credentials._proofs.verify_credential(embedded_vc, verified_at=now)
+                        proofs = self._verifier._credentials._proofs
+                        vc_res = proofs.verify_credential(embedded_vc, verified_at=now)
                         emb_sig_valid = bool(vc_res and vc_res.is_valid)
+                        inside = _moment_inside_validity_window(vc_res, embedded_vc) if not emb_sig_valid else None
+                        if inside is not None:
+                            # Only the validity window failed, and the expiry check reports that. Verify the
+                            # signature at the window's edge so the matrix names the real cause, not "signature".
+                            emb_sig_valid = bool(proofs.verify_credential(embedded_vc, verified_at=inside).is_valid)
                     except Exception:
                         emb_sig_valid = False
                 if not emb_sig_valid:
