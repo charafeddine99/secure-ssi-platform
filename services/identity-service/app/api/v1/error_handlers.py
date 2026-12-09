@@ -91,6 +91,7 @@ from app.domain.managed_key import (
     ProviderPermissionDeniedError,
     ProviderUnavailableError,
 )
+from app.application.services.step_up_service import StepUpRequiredError
 from app.domain.vc import CredentialValidationError, VerificationReasonCode
 from app.domain.did import DidResolutionError
 from app.schemas.credential_api import (
@@ -202,7 +203,10 @@ async def authentication_error_handler(
     elif isinstance(error, PermissionDeniedError):
         status_code = 403
         code = "PERMISSION_DENIED"
-        message = "The authenticated user lacks the required permission."
+        # A failed second-factor step says why (wrong, replayed or stale code, locked factor) so the user
+        # can act; the code stays PERMISSION_DENIED for existing clients.
+        message = (str(error) if isinstance(error, StepUpRequiredError) and str(error)
+                   else "The authenticated user lacks the required permission.")
         headers.pop("WWW-Authenticate")
     elif isinstance(error, AuthenticationRequiredError):
         code = "AUTHENTICATION_REQUIRED"
