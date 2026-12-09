@@ -117,6 +117,7 @@ class RequestObjectSigner:
         dcql_query: Mapping[str, Any],
         session_expires_at: datetime,
         now: datetime,
+        wallet_nonce: str | None = None,
     ) -> str:
         expires = min(session_expires_at, now + MAX_LIFETIME)
         claims = {
@@ -132,6 +133,9 @@ class RequestObjectSigner:
             "iat": int(now.timestamp()),
             "exp": int(expires.timestamp()),
         }
+        if wallet_nonce is not None:
+            # OpenID4VP 1.0 5.10: a request fetched with request_uri_method=post echoes the wallet's nonce.
+            claims["wallet_nonce"] = wallet_nonce
         headers = {"typ": REQUEST_OBJECT_TYP, "kid": f"{self.did}#0"}
         return jwt.encode(claims, self.private_key, algorithm="EdDSA", headers=headers)
 
@@ -141,6 +145,7 @@ def verify_request_object(
     *,
     expected_client_id: str,
     now: datetime,
+    expected_wallet_nonce: str | None = None,
 ) -> dict[str, Any]:
     """Check a request object the way a wallet must before showing it.
 
@@ -199,4 +204,7 @@ def verify_request_object(
             raise RequestObjectError("MISSING_PARAMETER", f"The request has no valid {name}.")
     if not isinstance(claims.get("dcql_query"), dict):
         raise RequestObjectError("MISSING_PARAMETER", "The request has no dcql_query.")
+    if expected_wallet_nonce is not None and claims.get("wallet_nonce") != expected_wallet_nonce:
+        # A replayed or substituted request object does not carry the nonce this wallet just sent.
+        raise RequestObjectError("WALLET_NONCE_MISMATCH", "The request does not answer this wallet's nonce.")
     return claims

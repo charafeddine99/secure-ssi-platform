@@ -152,3 +152,62 @@ def test_a_closed_request_is_gone() -> None:
             headers=flow["holder_headers"] if "holder_headers" in flow else _token("holder"),
         )
         assert resolved.status_code in (404, 410)
+
+
+# -- request_uri_method=post ---------------------------------------------------
+
+
+def _post_object(session_id: str, form: dict | None = None, **kwargs):
+    return client.post(f"/api/v1/oid4vp/request-objects/{session_id}", data=form, **kwargs)
+
+
+def test_post_returns_a_request_that_echoes_the_wallet_nonce() -> None:
+    data = _new_request()
+    res = _post_object(data["sessionId"], {"wallet_nonce": "w" * 32,
+                                           "wallet_metadata": '{"request_object_signing_alg_values_supported":["EdDSA"]}'})
+    assert res.status_code == 200, res.text
+    assert res.headers["cache-control"] == "no-store"
+    claims = verify_request_object(res.text, expected_client_id=data["clientId"], now=datetime.now(UTC),
+                                   expected_wallet_nonce="w" * 32)
+    assert claims["state"] == data["sessionId"]
+
+
+def test_post_without_a_body_works_like_get() -> None:
+    data = _new_request()
+    res = _post_object(data["sessionId"])
+    assert res.status_code == 200
+    assert "wallet_nonce" not in jwt.decode(res.text, options={"verify_signature": False})
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        {"wallet_nonce": "short"},
+        {"wallet_nonce": "w" * 32 + "<script>"},
+        {"wallet_metadata": "not json"},
+        {"wallet_metadata": "[1, 2]"},
+        {"wallet_metadata": '{"request_object_signing_alg_values_supported":["RS256"]}'},
+    ],
+)
+def test_post_refuses_bad_wallet_input(form) -> None:
+    assert _post_object(_new_request()["sessionId"], form).status_code == 400
+
+
+def test_post_refuses_json_bodies_and_repeated_parameters() -> None:
+    session_id = _new_request()["sessionId"]
+    assert client.post(f"/api/v1/oid4vp/request-objects/{session_id}", json={"wallet_nonce": "w" * 32}).status_code == 400
+    res = client.post(f"/api/v1/oid4vp/request-objects/{session_id}", content="wallet_nonce=" + "a" * 16 + "&wallet_nonce=" + "b" * 16,
+                      headers={"content-type": "application/x-www-form-urlencoded"})
+    assert res.status_code == 400
+
+
+def test_post_for_an_unknown_handle_is_404() -> None:
+    assert _post_object("session_doesnotexistdoesnotexist").status_code == 404
+    assert _post_object("not-a-handle").status_code == 404
+
+
+def test_holder_resolves_a_post_link() -> None:
+    data = _new_request()
+    res = _resolve(data["deepLinkUri"] + "&request_uri_method=post")
+    assert res.status_code == 200, res.text
+    assert res.json() == {"sessionId": data["sessionId"], "clientId": data["clientId"]}

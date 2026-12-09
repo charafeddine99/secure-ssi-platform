@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import ipaddress
 import socket
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from urllib.parse import urlsplit
 
 import httpx
@@ -80,6 +80,7 @@ def fetch_request_object(
     *,
     resolver: Resolver = _system_resolver,
     transport: httpx.BaseTransport | None = None,
+    form: Mapping[str, str] | None = None,
 ) -> str:
     host, path = check_request_uri(uri)
     address = vetted_address(host, resolver)
@@ -87,11 +88,13 @@ def fetch_request_object(
     timeout = httpx.Timeout(5.0, connect=3.0)
     try:
         with httpx.Client(timeout=timeout, follow_redirects=False, transport=transport) as client:
+            # form: request_uri_method=post (wallet_metadata and wallet_nonce, form-encoded).
             with client.stream(
-                "GET",
+                "POST" if form is not None else "GET",
                 f"https://{literal}{path}",
                 headers={"Host": host, "Accept": REQUEST_OBJECT_MEDIA_TYPE},
                 extensions={"sni_hostname": host},
+                data=dict(form) if form is not None else None,
             ) as response:
                 if 300 <= response.status_code < 400:
                     raise RequestObjectError("REDIRECT_REFUSED", "The request_uri redirected; redirects are not followed.")

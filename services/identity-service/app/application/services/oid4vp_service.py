@@ -238,7 +238,7 @@ class Oid4vpService:
             raise SessionExpiredError(f"Verification session {session_id} has expired.")
         return session
 
-    def request_object(self, session_id: str) -> str:
+    def request_object(self, session_id: str, *, wallet_nonce: str | None = None) -> str:
         """The signed request (JAR) a wallet fetches from ``request_uri``.
 
         Signed fresh on every fetch with a short lifetime. A request created
@@ -258,6 +258,7 @@ class Oid4vpService:
             dcql_query=session.dcql_query,
             session_expires_at=session.expires_at,
             now=datetime.now(timezone.utc),
+            wallet_nonce=wallet_nonce,
         )
 
     def get_session_for_owner(

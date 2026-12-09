@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import json
 import logging
 from datetime import UTC, datetime
 from typing import Any
 import re
-from urllib.parse import urlencode, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 from app.config.public_origin_settings import load_public_origin_settings
 from fastapi import APIRouter, Depends, HTTPException, Response, status, Request
 from app.application.services.request_uri_resolver import RequestUriResolver, request_uri_for
@@ -123,6 +124,68 @@ def get_request_object(
         media_type=REQUEST_OBJECT_MEDIA_TYPE,
         headers={"Cache-Control": "no-store"},
     )
+
+
+_WALLET_NONCE = re.compile(r"^[A-Za-z0-9._~-]{8,128}$")
+MAX_WALLET_METADATA = 8192
+
+
+@router.post(
+    "/request-objects/{session_id}",
+    summary="Signed authorization request for request_uri_method=post",
+    description=(
+        "OpenID4VP 1.0 5.10. Public, like the GET form. The wallet may send wallet_metadata (JSON) and a "
+        "wallet_nonce (form-encoded); the signed request echoes the nonce so the wallet can tell it is fresh."
+    ),
+    responses={200: {"content": {REQUEST_OBJECT_MEDIA_TYPE: {}}}, 400: {}, 404: {}, 410: {}},
+)
+async def post_request_object(
+    session_id: str,
+    request: Request,
+    service: Oid4vpService = Depends(get_oid4vp_service),
+) -> Response:
+    if not _SESSION_HANDLE.fullmatch(session_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found.")
+    media = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    body = await request.body()
+    if len(body) > MAX_WALLET_METADATA + 1024:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid_request: The body is too large.")
+    form: dict[str, list[str]] = {}
+    if body:
+        if media != "application/x-www-form-urlencoded":
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="invalid_request: Send application/x-www-form-urlencoded.")
+        try:
+            form = parse_qs(body.decode("utf-8"), keep_blank_values=True, strict_parsing=True)
+        except (UnicodeDecodeError, ValueError) as error:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid_request: Malformed form body.") from error
+    if any(len(values) != 1 for values in form.values()):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid_request: A parameter appears more than once.")
+    wallet_nonce = form.get("wallet_nonce", [None])[0]
+    if wallet_nonce is not None and not _WALLET_NONCE.fullmatch(wallet_nonce):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid_request: wallet_nonce is not valid.")
+    raw_metadata = form.get("wallet_metadata", [None])[0]
+    if raw_metadata is not None:
+        try:
+            metadata = json.loads(raw_metadata)
+        except ValueError as error:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="invalid_request: wallet_metadata is not JSON.") from error
+        if not isinstance(metadata, dict) or len(raw_metadata) > MAX_WALLET_METADATA:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="invalid_request: wallet_metadata must be a JSON object.")
+        algs = metadata.get("request_object_signing_alg_values_supported")
+        if isinstance(algs, list) and "EdDSA" not in algs:
+            # The wallet cannot verify how this verifier signs; say so instead of sending something unusable.
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="invalid_request: This verifier signs requests with EdDSA only.")
+    try:
+        token = service.request_object(session_id, wallet_nonce=wallet_nonce)
+    except SessionNotFoundError as error:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found.") from error
+    except (SessionExpiredError, SessionAlreadyConsumedError) as error:
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail="Request is no longer open.") from error
+    return Response(content=token, media_type=REQUEST_OBJECT_MEDIA_TYPE, headers={"Cache-Control": "no-store"})
 
 
 @router.post(

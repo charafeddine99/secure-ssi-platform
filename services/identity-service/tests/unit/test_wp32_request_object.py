@@ -24,7 +24,7 @@ from app.infrastructure.clients.request_uri_fetcher import (
     fetch_request_object,
     vetted_address,
 )
-from app.application.services.request_uri_resolver import parse_request_link
+from app.application.services.request_uri_resolver import parse_request_link, parse_request_link_with_method
 
 NOW = datetime(2026, 11, 7, 12, 0, tzinfo=UTC)
 DCQL = {"credentials": [{"id": "c1", "format": "ldp_vc", "meta": {"type_values": ["X"]}}]}
@@ -190,7 +190,7 @@ def test_link_parsing_needs_client_id_and_request_uri_only() -> None:
         "openid4vp://?client_id=a",
         "openid4vp://?client_id=a&request_uri=b&request=c",
         "openid4vp://?client_id=a&client_id=b&request_uri=c",
-        "openid4vp://?client_id=a&request_uri=b&request_uri_method=post",
+        "openid4vp://?client_id=a&request_uri=b&request_uri_method=put",
         "openid4vp://?" + "x" * 5000,
     ],
 )
@@ -299,3 +299,58 @@ def test_a_configured_key_is_stable_and_a_bad_one_is_refused() -> None:
     assert first.client_id == second.client_id
     with pytest.raises(PersistenceConfigurationError):
         load_request_object_signer({"OID4VP_REQUEST_SIGNING_KEY": "c2hvcnQ"})
+
+
+# -- request_uri_method=post (OpenID4VP 1.0 5.10) ------------------------------
+
+
+def test_the_link_may_ask_for_post_and_get_stays_the_default() -> None:
+    assert parse_request_link_with_method("openid4vp://?client_id=a&request_uri=b")[2] == "get"
+    assert parse_request_link_with_method("openid4vp://?client_id=a&request_uri=b&request_uri_method=POST")[2] == "post"
+
+
+def test_a_request_answering_the_wallet_nonce_verifies() -> None:
+    signer = _signer()
+    token = signer.sign(response_uri="https://verifier.example/r", nonce="n" * 32, state="session_abcdefghijklmnop",
+                        dcql_query=DCQL, session_expires_at=NOW + timedelta(minutes=5), now=NOW, wallet_nonce="w" * 32)
+    claims = verify_request_object(token, expected_client_id=signer.client_id, now=NOW, expected_wallet_nonce="w" * 32)
+    assert claims["wallet_nonce"] == "w" * 32
+
+
+@pytest.mark.parametrize("sent", [None, "x" * 32])
+def test_a_request_without_this_wallets_nonce_is_refused(sent) -> None:
+    signer = _signer()
+    token = signer.sign(response_uri="https://verifier.example/r", nonce="n" * 32, state="session_abcdefghijklmnop",
+                        dcql_query=DCQL, session_expires_at=NOW + timedelta(minutes=5), now=NOW, wallet_nonce=sent)
+    with pytest.raises(RequestObjectError) as error:
+        verify_request_object(token, expected_client_id=signer.client_id, now=NOW, expected_wallet_nonce="w" * 32)
+    assert error.value.code == "WALLET_NONCE_MISMATCH"
+
+
+def test_post_fetch_sends_the_form_to_the_vetted_address() -> None:
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["method"], seen["host"] = request.method, request.headers["host"]
+        seen["type"], seen["body"] = request.headers["content-type"], request.content.decode()
+        return httpx.Response(200, headers={"content-type": REQUEST_OBJECT_MEDIA_TYPE}, content=b"a.b.c")
+
+    token = fetch_request_object(
+        "https://verifier.example/request/1",
+        resolver=lambda _host: ["93.184.216.34"],
+        transport=httpx.MockTransport(handler),
+        form={"wallet_nonce": "w" * 32, "wallet_metadata": "{}"},
+    )
+    assert token == "a.b.c"
+    assert seen["method"] == "POST" and seen["host"] == "verifier.example"
+    assert seen["type"] == "application/x-www-form-urlencoded"
+    assert "wallet_nonce=" + "w" * 32 in seen["body"]
+
+
+def test_post_fetch_still_refuses_unsafe_targets_before_connecting() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover - must not be reached
+        raise AssertionError("connected")
+
+    with pytest.raises(RequestObjectError):
+        fetch_request_object("https://169.254.169.254/latest", resolver=lambda _h: ["169.254.169.254"],
+                             transport=httpx.MockTransport(handler), form={"wallet_nonce": "w" * 32})
