@@ -34,6 +34,8 @@ import { RecoveryProgress } from "../../components/ssi/RecoveryProgress.tsx";
 import { RecoveryTimeline } from "../../components/ssi/RecoveryTimeline.tsx";
 import { RecoveryNotificationsCard } from "../../components/ssi/RecoveryNotificationsCard.tsx";
 import { useStepUp } from "../../components/ssi/stepUpContext.ts";
+import { FaceEnrollmentCard, RecoveryFaceStep } from "../../components/ssi/FaceCheckCards.tsx";
+import { fetchAvailability, type Availability } from "../../api/biometric.ts";
 import { useAsync } from "../../lib/useAsync.ts";
 import { describeError } from "../../lib/http.ts";
 import { formatDateTime, formatDuration, humanize } from "../../lib/format.ts";
@@ -44,15 +46,19 @@ interface RecoveryData {
   policy: RecoveryPolicy | null;
   guardians: Guardian[];
   requests: RecoveryRequest[];
+  face: Availability;
 }
 
 async function loadRecovery(walletId: string): Promise<RecoveryData> {
-  const [policy, guardians, requests] = await Promise.all([
+  const [policy, guardians, requests, face] = await Promise.all([
     fetchRecoveryPolicyStrict(walletId),
     fetchGuardians(walletId),
     fetchRecoveryRequests(20),
+    // Never fails the page: an unavailable face check is a state, not an error.
+    fetchAvailability().catch((): Availability => ({ available: false, reason: "UNREACHABLE", message: "The face check status could not be loaded. Recovery works without it." })),
   ]);
   return {
+    face,
     policy,
     guardians: guardians.filter((guardian) => guardian.walletId === walletId),
     requests: requests.filter((request) => request.walletId === walletId),
@@ -91,19 +97,20 @@ const RecoverySettings: React.FC<{ wallet: HolderWallet }> = ({ wallet }) => {
   if (data.status === "loading") return <div className="card"><LoadingState label="Loading recovery configuration" /></div>;
   if (data.status === "error") return <div className="card"><ErrorState error={data.error} title="The recovery service could not be reached" onRetry={data.reload} /></div>;
 
-  const { policy, guardians, requests } = data.data;
+  const { policy, guardians, requests, face } = data.data;
   const activeGuardians = guardians.filter((guardian) => guardian.status === "ACTIVE");
   const activeRequest = requests.find((request) => ACTIVE_RECOVERY_STATES.includes(request.status)) ?? null;
   const latestClosed = activeRequest ? null : requests.find((request) => !ACTIVE_RECOVERY_STATES.includes(request.status)) ?? null;
 
   return (
     <>
-      {activeRequest && <ActiveRecovery request={activeRequest} policy={policy} onChanged={() => { data.reload(); }} />}
+      {activeRequest && <ActiveRecovery request={activeRequest} policy={policy} face={face} onChanged={() => { data.reload(); }} />}
       {latestClosed && <LatestRecovery request={latestClosed} />}
       <Grid cols={2}>
-        <PolicyCard walletId={wallet.walletId} policy={policy} onSaved={() => { toast("success", "Recovery policy saved."); data.reload(); }} />
+        <PolicyCard walletId={wallet.walletId} policy={policy} face={face} onSaved={() => { toast("success", "Recovery policy saved."); data.reload(); }} />
         <GuardiansCard walletId={wallet.walletId} guardians={guardians} policy={policy} onChanged={data.reload} />
       </Grid>
+      <FaceEnrollmentCard availability={face} onChanged={data.reload} />
       {!activeRequest && (
         <StartRecovery
           walletId={wallet.walletId}
@@ -133,14 +140,17 @@ const RecoverySettings: React.FC<{ wallet: HolderWallet }> = ({ wallet }) => {
   );
 };
 
-const PolicyCard: React.FC<{ walletId: string; policy: RecoveryPolicy | null; onSaved: () => void }> = ({ walletId, policy, onSaved }) => {
+const PolicyCard: React.FC<{ walletId: string; policy: RecoveryPolicy | null; face: Availability; onSaved: () => void }> = ({ walletId, policy, face, onSaved }) => {
   const [form, setForm] = React.useState<PolicyForm>(() => toForm(policy));
   const [errors, setErrors] = React.useState<Partial<Record<keyof PolicyForm, string>>>({});
   const [saving, setSaving] = React.useState(false);
   const [saveError, setSaveError] = React.useState<string | null>(null);
   const withStepUp = useStepUp();
   const set = (key: keyof PolicyForm) => (event: React.ChangeEvent<HTMLInputElement>) =>
-    setForm((current) => ({ ...current, [key]: key === "allowCancellation" ? event.target.checked : event.target.value }));
+    setForm((current) => ({ ...current, [key]: key === "allowCancellation" || key === "faceCheckRequired" ? event.target.checked : event.target.value }));
+  // Turning the face check on needs an enrolled face, or every recovery would take the longer wait.
+  const faceEnrolled = face.available && face.status.enrolled;
+  const showFaceOption = faceEnrolled || policy?.faceCheckRequired === true;
 
   const onSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -182,6 +192,15 @@ const PolicyCard: React.FC<{ walletId: string; policy: RecoveryPolicy | null; on
           <TextField groupClassName="col-sm-6 mb-3" label="Cooldown (hours)" type="number" min={0} step="any" value={form.cooldownHours} onChange={set("cooldownHours")} error={errors.cooldownHours} required />
         </div>
         <Checkbox className="mb-3" checked={form.allowCancellation} onChange={set("allowCancellation")} label="Allow me to cancel a recovery request before it completes" />
+        {showFaceOption && (
+          <Checkbox
+            className="mb-3"
+            checked={form.faceCheckRequired}
+            disabled={!faceEnrolled && !form.faceCheckRequired}
+            onChange={set("faceCheckRequired")}
+            label="Ask for a face check on recovery; without it, recovery waits longer after my guardians approve"
+          />
+        )}
         {saveError && <Alert tone="danger" live="assertive" title="Policy not saved" className="mb-3">{saveError}</Alert>}
         <Button type="submit" loading={saving}>Save policy</Button>
       </form>
@@ -353,7 +372,7 @@ const StartRecovery: React.FC<{ walletId: string; policy: RecoveryPolicy | null;
   );
 };
 
-const ActiveRecovery: React.FC<{ request: RecoveryRequest; policy: RecoveryPolicy | null; onChanged: () => void }> = ({ request, policy, onChanged }) => {
+const ActiveRecovery: React.FC<{ request: RecoveryRequest; policy: RecoveryPolicy | null; face: Availability; onChanged: () => void }> = ({ request, policy, face, onChanged }) => {
   const toast = useToast();
   const [confirming, setConfirming] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
@@ -384,6 +403,7 @@ const ActiveRecovery: React.FC<{ request: RecoveryRequest; policy: RecoveryPolic
           The risk check returned {humanize(request.riskLevel)}. The key will not rotate until a reviewer releases this request, even if your guardians approve.
         </Alert>
       )}
+      {request.status !== "EXECUTING" && <RecoveryFaceStep request={request} availability={face} onPassed={onChanged} />}
       <div className="row g-4">
         <div className="col-lg-6"><RecoveryProgress request={request} /></div>
         <div className="col-lg-6"><TimelinePanel requestId={request.requestId} version={`${request.status}:${request.approvalsCount}`} /></div>

@@ -36,6 +36,8 @@ export interface RecoveryPolicy {
   maximumAttempts: number;
   cooldownSeconds: number;
   allowCancellation: boolean;
+  /** Without a passed face check, recovery waits longer after guardian quorum. Never blocks recovery. */
+  faceCheckRequired?: boolean;
   version?: number;
   /** A weakening change waiting out its delay; the values above still apply. */
   pendingChange?: Partial<Record<string, number | boolean>> | null;
@@ -96,6 +98,9 @@ export interface RecoveryRequest {
   expiresAt: string;
   timelockExpiresAt: string | null;
   failureCode: string | null;
+  /** NOT_REQUIRED, PENDING (extra wait applies) or PASSED (extra wait removed). */
+  faceCheckStatus: "NOT_REQUIRED" | "PENDING" | "PASSED";
+  faceCheckExtraWaitSeconds: number;
   /** Recovery is not anchored on-chain in this release; never invented. */
   txHash: null;
   result: {
@@ -147,6 +152,8 @@ export function mapRecoveryRequest(value: unknown): RecoveryRequest {
     expiresAt: str(raw.expiresAt),
     timelockExpiresAt: typeof raw.executableAfter === "string" ? raw.executableAfter : null,
     failureCode: typeof raw.failureCode === "string" ? raw.failureCode : null,
+    faceCheckStatus: raw.faceCheckStatus === "PENDING" || raw.faceCheckStatus === "PASSED" ? raw.faceCheckStatus : "NOT_REQUIRED",
+    faceCheckExtraWaitSeconds: num(raw.faceCheckExtraWaitSeconds) ?? 0,
     txHash: null,
     result: result
       ? {
@@ -351,6 +358,7 @@ export async function upsertRecoveryPolicy(policy: RecoveryPolicy, stepUpToken?:
       maximumAttempts: policy.maximumAttempts,
       cooldownSeconds: policy.cooldownSeconds,
       allowCancellation: policy.allowCancellation,
+      ...(policy.faceCheckRequired === undefined ? {} : { faceCheckRequired: policy.faceCheckRequired }),
     },
   });
   assertShape(body && body.walletId === policy.walletId, "recovery policy");
@@ -491,4 +499,12 @@ export async function fetchRecoveryOversightCase(
     case: { ...body.case, state: normalizeRecoveryState(body.case.state) },
     timeline: body.timeline as RecoveryTimelineEvent[],
   };
+}
+
+/** Hands a matching-face ticket from the biometric service to recovery; only removes the extra wait. */
+export async function submitFaceCheckTicket(requestId: string, ticket: string): Promise<RecoveryRequest> {
+  return mapRecoveryRequest(await apiRequest<unknown>(`/api/v1/recovery/requests/${encodeURIComponent(requestId)}/face-check`, {
+    method: "POST",
+    body: { ticket },
+  }));
 }

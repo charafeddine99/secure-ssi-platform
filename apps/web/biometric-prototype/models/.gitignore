@@ -1,3 +1,0 @@
-# Model files are fetched with a pinned SHA-256 (scripts/fetch-face-model.mjs); never committed.
-*
-!.gitignore

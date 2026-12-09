@@ -302,3 +302,42 @@ details.disclosure summary { cursor: pointer; font-weight: var(--weight-medium);
 .claims-table td:first-child { width: 40%; color: var(--color-text-secondary); }
 .inline-form { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-end; }
 .inline-form .field { flex: 1 1 280px; }
+
+/* WP-33 face check capture: mirrored preview with an oval guide. */
+.face-capture__stage {
+  position: relative;
+  width: 100%;
+  max-width: 420px;
+  aspect-ratio: 4 / 3;
+  margin: 0 auto;
+  overflow: hidden;
+  border-radius: var(--tblr-border-radius-lg, 8px);
+  background: #111;
+}
+.face-capture__video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+.face-capture__oval {
+  position: absolute;
+  inset: 12% 30%;
+  border: 3px solid rgba(255, 255, 255, 0.85);
+  border-radius: 50%;
+  box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+.face-capture__overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+}
+.face-capture__status {
+  min-height: 3rem;
+  margin-top: 0.75rem;
+  text-align: center;
+}
