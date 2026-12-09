@@ -478,14 +478,17 @@ def governance_registry(
 ORGANIZATION_EVENT_TYPES = (
     "ORGANIZATION_APPLIED", "ORGANIZATION_DECIDED", "MEMBERSHIP_INVITED", "MEMBERSHIP_JOINED",
     "MEMBERSHIP_CHANGED", "CAPABILITY_REQUESTED", "CAPABILITY_DECIDED",
+    # TASK 13: reached through the organization's own did:web and verification sessions.
+    "VC_SIGNED", "VC_VERIFIED", "PRESENTATION_REJECTED",
 )
+_PROTOCOL_EVENTS = frozenset({"VC_SIGNED", "VC_VERIFIED", "PRESENTATION_REJECTED"})
 #: The only detail keys shown; everything else in an event's metadata stays out of the response.
-_SHOWN_DETAILS = ("decision", "capability")
+_SHOWN_DETAILS = ("decision", "capability", "claim_profile", "policy_result")
 _MAX_RANGE_DAYS = 366
 
 
 class OrgAuditActor(ApiModel):
-    kind: Literal["MEMBER", "FORMER_MEMBER", "PLATFORM", "UNKNOWN"]
+    kind: Literal["MEMBER", "FORMER_MEMBER", "PLATFORM", "ORGANIZATION", "UNKNOWN"]
     reference: str | None = None
     roles: list[str] = Field(default_factory=list)
 
@@ -547,9 +550,11 @@ def organization_audit(
     if since and until and (until <= since or (until - since).days > _MAX_RANGE_DAYS):
         raise OrganizationError(f"Choose a date range of at most {_MAX_RANGE_DAYS} days, ending after it starts.")
     types = tuple(AuditEventType(value) for value in (event_type or ORGANIZATION_EVENT_TYPES))
+    issuer_windows, session_ids = service.audit_links(organization_id)
     rows = audit_events.list_by_organization(
         organization_id, event_types=types, since=since, until=until,
         limit=page_size + 1, skip=(page - 1) * page_size,
+        issuer_windows=issuer_windows, session_ids=session_ids,
     )
     items = []
     for event in rows[:page_size]:
@@ -557,9 +562,14 @@ def organization_audit(
         subject = None
         if event.subject_id and event.subject_id != organization_id and event.subject_id in members:
             subject = _who(organization_id, event.subject_id, members, False)
+        # Issue and verify events: the actor is the organization's own identifier, not a person.
+        actor = (OrgAuditActor(kind="ORGANIZATION") if event.event_type.value in _PROTOCOL_EVENTS
+                 else _who(organization_id, event.actor_id, members, decided))
+        if event.event_type.value in _PROTOCOL_EVENTS:
+            subject = None  # credential and presentation ids stay out of the view
         items.append(OrgAuditEntry(
             event_id=str(event.id), event_type=event.event_type.value, created_at=event.created_at,
-            actor=_who(organization_id, event.actor_id, members, decided), subject=subject,
+            actor=actor, subject=subject,
             details={key: str(event.metadata[key]) for key in _SHOWN_DETAILS if key in event.metadata},
         ))
     response.headers["Cache-Control"] = "no-store"

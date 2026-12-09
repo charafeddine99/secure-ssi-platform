@@ -133,6 +133,9 @@ def test_every_listed_type_is_written_with_the_organization_id() -> None:
 
     from app.application.services import organization_service
 
+    from app.api.v1.organizations import _PROTOCOL_EVENTS
+
     source = inspect.getsource(organization_service)
-    for event_type in ORGANIZATION_EVENT_TYPES:
+    # Issue and verify events are linked on the server, not tagged (WP-33 / TASK 13).
+    for event_type in (t for t in ORGANIZATION_EVENT_TYPES if t not in _PROTOCOL_EVENTS):
         assert f'_record("{event_type}"' in source

@@ -51,6 +51,9 @@ from app.domain.organization import (
 ORGANIZATIONS = "organizations"
 MEMBERSHIPS = "organization_memberships"
 CAPABILITIES = "organization_capabilities"
+VERIFICATION_SESSIONS = "verification_sessions"
+MAX_LINKED_SESSIONS = 1000
+MAX_ISSUER_WINDOWS = 50
 INVITATIONS = "organization_invitations"
 INVITATION_LIFETIME = timedelta(hours=72)
 _CLIENT_ID = re.compile(r"^[A-Za-z0-9._:/-]{3,200}$")
@@ -266,6 +269,36 @@ class OrganizationService:
         so the audit view can label actors without showing their account ids."""
         self.access(principal, organization_id, OrgPermission.AUDIT_READ)
         return {m["userId"]: m for m in self._db[MEMBERSHIPS].find({"organizationId": organization_id})}
+
+    def audit_links(self, organization_id: str) -> tuple[tuple[tuple[str, datetime, datetime | None], ...], tuple[str, ...]]:
+        """Server-side links from an organization to its credential issue and verify events (TASK 13).
+
+        Those events are written by the protocol services, which do not tag them with an organization. An
+        issuer event belongs here when it was signed under this organization's did:web while its issuer
+        capability was ACTIVE (another organization may hold the identifier later); a verification event
+        belongs here when it closed a verification session this organization owns. Call only after
+        ``audit_scope`` has checked the caller's permission.
+        """
+        windows: list[tuple[str, datetime, datetime | None]] = []
+        for capability in self._db[CAPABILITIES].find({"organizationId": organization_id,
+                                                        "type": CapabilityType.ISSUER.value}):
+            did = (capability.get("details") or {}).get("issuerDid")
+            if not isinstance(did, str) or not did.startswith("did:web:"):
+                continue
+            start = None
+            for step in capability.get("history", []):
+                active = step.get("status") == CapabilityStatus.ACTIVE.value
+                if active and start is None:
+                    start = step.get("at")
+                elif not active and start is not None:
+                    windows.append((did, start, step.get("at")))
+                    start = None
+            if start is not None:
+                windows.append((did, start, None))
+        sessions = [row["sessionId"] for row in self._db[VERIFICATION_SESSIONS]
+                    .find({"ownerUserId": organization_id}).sort("createdAt", -1).limit(MAX_LINKED_SESSIONS)
+                    if isinstance(row.get("sessionId"), str)]
+        return tuple(windows[:MAX_ISSUER_WINDOWS]), tuple(sessions)
 
     def set_roles(self, principal: AuthenticatedPrincipal, organization_id: str, membership_id: str,
                   roles: list[str]) -> dict[str, Any]:

@@ -119,6 +119,12 @@ AUDIT_EVENT_INDEXES = (
         partialFilterExpression={"metadata.organizationId": {"$exists": True}},
         name="ix_audit_events_organization_created_at",
     ),
+    # TASK 13: verification events reached through an organization's own sessions.
+    IndexModel(
+        [("metadata.session_id", ASCENDING), ("createdAt", DESCENDING)],
+        partialFilterExpression={"metadata.session_id": {"$exists": True}},
+        name="ix_audit_events_session_created",
+    ),
 )
 
 STATUS_LIST_ENTRY_INDEXES = (
@@ -383,6 +389,11 @@ VERIFICATION_SESSION_INDEXES = (
     IndexModel(
         [("verifierDid", ASCENDING)],
         name="ix_verification_sessions_verifier_did",
+    ),
+    # TASK 13: an organization's audit view finds the sessions it owns.
+    IndexModel(
+        [("ownerUserId", ASCENDING), ("createdAt", DESCENDING)],
+        name="ix_verification_sessions_owner_created",
     ),
     IndexModel(
         [("status", ASCENDING)],

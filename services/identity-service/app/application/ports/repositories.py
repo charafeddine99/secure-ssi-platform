@@ -164,4 +164,6 @@ class AuditEventRepository(Protocol):
         until: datetime | None = None,
         limit: int = 50,
         skip: int = 0,
+        issuer_windows: tuple[tuple[str, datetime, datetime | None], ...] = (),
+        session_ids: tuple[str, ...] = (),
     ) -> tuple[AuditEvent, ...]: ...
