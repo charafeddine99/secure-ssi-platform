@@ -1,0 +1,44 @@
+# Owner's local stack over HTTPS on https://localhost:3443, next to other local stacks.
+# IDENTITY_PUBLIC_ORIGIN stays unset: it must be reachable from a phone, which localhost is not
+# (for phone tests use a tunnel, see docs/acceptance/OWNER_PHYSICAL_TEST_CHECKLIST.md).
+# Use with the base file (see README.md / scripts/start-latest.ps1):
+#   docker compose -f docker-compose.yml -f infrastructure/local/docker-compose.local-https.yml --profile biometric up -d --build
+# Only the HTTPS proxy publishes a host port, so ports 3000/8000-8003/27017/6379 stay free
+# for other stacks. Data volumes are the same as the base file's (nothing is reset).
+services:
+  local-https:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    ports: ["127.0.0.1:3443:3443"]
+    volumes:
+      - ./infrastructure/local/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on: [web]
+    restart: unless-stopped
+
+  web:
+    ports: !override []
+  api-gateway:
+    ports: !override []
+    environment:
+      CORS_ORIGINS: https://localhost:3443
+      GATEWAY_SESSION_COOKIE_SECURE: "true"
+  identity-service:
+    ports: !override []
+    environment:
+      IDENTITY_WEB_ORIGIN: https://localhost:3443
+      IDENTITY_WEBAUTHN_RP_ID: localhost
+      IDENTITY_WEBAUTHN_ORIGIN: https://localhost:3443
+      IDENTITY_STATUS_LIST_PUBLIC_BASE_URL: https://localhost:3443/api/v1/identity/status-lists
+  fraud-service:
+    ports: !override []
+    environment:
+      FRAUD_CORS_ORIGINS: https://localhost:3443
+  recovery-service:
+    ports: !override []
+  mongodb:
+    ports: !override []
+  redis:
+    ports: !override []
+
+volumes:
+  caddy_data:

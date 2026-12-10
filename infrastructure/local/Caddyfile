@@ -1,0 +1,12 @@
+# Local HTTPS for the owner's development stack. Caddy issues a certificate for
+# "localhost" from its own local CA (kept in the caddy_data volume, so it stays the
+# same across restarts). Trust that CA once on this computer: see README.md.
+{
+	local_certs
+	skip_install_trust
+	admin off
+}
+
+https://localhost:3443 {
+	reverse_proxy web:8080
+}
