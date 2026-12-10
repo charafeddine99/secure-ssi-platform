@@ -11,6 +11,8 @@ from app.application.services.holder_wallet_service import (
 )
 from app.domain.auth import AuthenticatedPrincipal
 from app.domain.permissions import Permission
+from app.api.v1.org_scope import VerifierResolver, VerifierScope, get_verifier_resolver, verifier_scope
+from app.domain.organization import OrganizationError
 from app.schemas.credential_api import ApiErrorResponse
 from app.schemas.holder_wallet_api import (
     PresentationChallengeCreateRequest,
@@ -47,9 +49,7 @@ _ERRORS = {
 def issue_challenge(
     payload: PresentationChallengeCreateRequest,
     request: Request,
-    principal: AuthenticatedPrincipal = Depends(
-        require_permission(Permission.PRESENTATION_CHALLENGES_CREATE)
-    ),
+    scope: VerifierScope = Depends(verifier_scope(Permission.PRESENTATION_CHALLENGES_CREATE)),
     service: PresentationChallengeService = Depends(
         get_presentation_challenge_service
     ),
@@ -59,9 +59,10 @@ def issue_challenge(
             domain=payload.domain,
             audience=payload.audience,
             requested_holder_did=payload.requestedHolderDid,
-            issued_by=principal.id,
+            issued_by=scope.owner_id,
             lifetime_seconds=payload.lifetimeSeconds,
             correlation_id=request.state.request_id,
+            actor_id=scope.principal.id,
         )
     )
 
@@ -80,10 +81,18 @@ def get_challenge(
     principal: AuthenticatedPrincipal = Depends(
         require_permission(Permission.PRESENTATION_CHALLENGES_READ)
     ),
+    resolver: VerifierResolver = Depends(get_verifier_resolver),
     service: PresentationChallengeService = Depends(
         get_presentation_challenge_service
     ),
 ) -> PresentationChallengeResponse:
+    # The holder it names, the person who issued it, or (enforced) a verifier of the issuing organization.
+    owner_id = None
+    if resolver.enforced:
+        try:
+            owner_id = resolver.resolve(Permission.PRESENTATION_CHALLENGES_READ).owner_id
+        except OrganizationError:
+            owner_id = None
     return PresentationChallengeResponse.from_domain(
-        service.get_authorized(challenge_id, actor_id=principal.id)
+        service.get_authorized(challenge_id, actor_id=principal.id, owner_id=owner_id)
     )

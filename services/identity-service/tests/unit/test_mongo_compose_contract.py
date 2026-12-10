@@ -45,3 +45,38 @@ def test_examples_include_mongo_settings_without_real_secrets() -> None:
     assert "MAX_REVOCATION_REQUEST_BYTES=4096" in service_example
     assert "MAX_PRESENTATION_REQUEST_BYTES=69632" in service_example
     assert "IDENTITY_TEST_MONGODB_URI=" in service_example
+
+
+def test_every_compose_service_drops_capabilities_and_blocks_privilege_gain() -> None:
+    """TASK 35 (KICS): data services are hardened like the application services."""
+    import yaml
+
+    compose = yaml.safe_load(
+        (PROJECT_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    )
+    for name, service in compose["services"].items():
+        assert service.get("cap_drop") == ["ALL"], name
+        assert "no-new-privileges:true" in service.get("security_opt", []), name
+    entrypoint_caps = {"CHOWN", "SETUID", "SETGID"}
+    assert set(compose["services"]["redis"]["cap_add"]) == entrypoint_caps
+    assert set(compose["services"]["mongodb"]["cap_add"]) == entrypoint_caps | {"DAC_OVERRIDE"}
+
+
+def test_every_third_party_image_is_pinned_by_digest() -> None:
+    """TASK 32 / WP-33: a moving tag cannot silently change what runs; updating a digest is a reviewed commit."""
+    import re
+
+    pinned = re.compile(r"^[a-z0-9./_-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$")
+    compose = (PROJECT_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    images = re.findall(r"^\s+image:\s*(\S+)\s*$", compose, re.M)
+    assert images, "compose names no third-party image"
+    assert [image for image in images if not pinned.fullmatch(image)] == []
+    dockerfiles = [*PROJECT_ROOT.glob("services/*/Dockerfile"), PROJECT_ROOT / "apps" / "web" / "Dockerfile"]
+    bases = [
+        line.split()[1]
+        for path in dockerfiles
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.startswith("FROM ")
+    ]
+    assert len(bases) >= 6
+    assert [base for base in bases if not pinned.fullmatch(base)] == []

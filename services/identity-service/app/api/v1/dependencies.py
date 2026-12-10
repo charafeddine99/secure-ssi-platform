@@ -1,8 +1,13 @@
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from secrets import token_urlsafe
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated, Any
+
+from pymongo import MongoClient
+
+if TYPE_CHECKING:
+    from app.application.services.wallet_backup_service import WalletBackupService
 
 from fastapi import Depends, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -77,6 +82,13 @@ from app.config.holder_wallet_settings import (
     load_holder_wallet_settings,
 )
 from app.config.mongo_settings import MongoSettings, load_mongo_settings
+from app.config.oid4vci_issuer_settings import load_oid4vci_issuer_settings
+from app.config.environment_policy import is_production_like
+from app.config.signing_trust_settings import load_signing_trust_settings
+from app.config.step_up_settings import StepUpSettings, load_step_up_settings
+from app.config.revocation_ledger_settings import (
+    load_revocation_ledger_settings,
+)
 from app.config.key_management_settings import (
     ConfiguredKeyPolicy,
     KeyManagementSettings,
@@ -98,30 +110,94 @@ from app.infrastructure.auth.local_synthetic_user_provider import (
     LocalSyntheticUserProvider,
 )
 from app.infrastructure.auth.runtime import SecureJtiGenerator, SystemClock
+from app.infrastructure.auth.login_throttle import (
+    LOGIN_THROTTLE_COLLECTION,
+    LoginThrottle,
+    LoginThrottleSettings,
+    load_login_throttle_settings,
+)
 from app.infrastructure.crypto.ed25519_signer import Ed25519CredentialSigner
 from app.infrastructure.crypto.jcs_canonicalizer import JcsCanonicalizer
-from app.infrastructure.crypto.local_issuer_key_provider import (
-    LocalIssuerKeyProvider,
-    SYNTHETIC_ISSUER_DID,
-)
+from app.infrastructure.crypto.synthetic_identity import SYNTHETIC_ISSUER_DID
 from app.infrastructure.crypto.local_issuer_signing_service import (
     LocalIssuerSigningService,
 )
-from app.infrastructure.crypto.local_holder_key_provider import (
-    LocalDevelopmentHolderSigner,
-    LocalHolderKeyProvider,
+from app.application.services.webauthn_service import (
+    ACCOUNT_FACTOR_LOCKS_COLLECTION,
+    WEBAUTHN_CHALLENGES_COLLECTION,
+    WEBAUTHN_CREDENTIALS_COLLECTION,
+    WebAuthnService,
+    load_webauthn_settings,
 )
-from app.infrastructure.key_management.development_provider import (
-    DevelopmentExternalKeyProvider,
+from app.application.ports.email_sender import EmailSender
+from app.application.services.password_reset_service import (
+    ACCOUNT_SECURITY_STATE_COLLECTION,
+    PASSWORD_RESET_REQUESTS_COLLECTION,
+    PASSWORD_RESET_TOKENS_COLLECTION,
+    AccountSecurityState,
+    PasswordResetService,
 )
-from app.infrastructure.key_management.generic_remote_kms import (
-    EnvironmentBearerAuthentication,
-    GenericRemoteKmsAdapter,
-    NoProviderAuthentication,
-    UrllibKmsHttpTransport,
+from app.application.services.security_notifications import (
+    SECURITY_NOTIFICATIONS_COLLECTION,
+    NotificationDispatcher,
+    SecurityNotifier,
+)
+from app.config.email_settings import EmailSettings, load_email_settings
+from app.application.services.email_verification_service import (
+    EMAIL_VERIFICATION_REQUESTS_COLLECTION,
+    EMAIL_VERIFICATION_STATE_COLLECTION,
+    EMAIL_VERIFICATION_TOKENS_COLLECTION,
+    EmailVerificationService,
+)
+from app.config.email_verification_settings import (
+    EmailVerificationSettings,
+    load_email_verification_settings,
+)
+from app.config.password_reset_settings import (
+    PasswordResetSettings,
+    load_password_reset_settings,
+)
+from app.infrastructure.email.senders import build_email_sender
+from app.application.services.reissuance_service import (
+    REISSUANCE_COLLECTION,
+    ReissuanceService,
+)
+from app.application.services.dual_control_service import (
+    DUAL_CONTROL_COLLECTION,
+    DualControlService,
+)
+from app.application.services.step_up_service import (
+    MFA_FACTORS_COLLECTION,
+    STEP_UP_TOKENS_COLLECTION,
+    StepUpService,
+)
+from app.infrastructure.auth.durable_token_revocation import (
+    SESSION_REVOCATIONS_COLLECTION,
+    MongoTokenRevocationStore,
+)
+from app.application.services.revocation_ledger_service import (
+    LedgerVerificationCache,
+    RevocationLedgerService,
+)
+from app.application.services.revocation_reconciliation_service import (
+    RevocationReconciliationService,
+)
+from app.infrastructure.persistence.revocation_ledger_anchor import (
+    FileLedgerAnchor,
+)
+from app.infrastructure.persistence.revocation_ledger_repository import (
+    REVOCATION_LEDGER_COLLECTION,
+    MongoRevocationLedgerRepository,
+    ensure_revocation_ledger_indexes,
+)
+from app.infrastructure.key_management.signing_trust import (
+    build_legacy_holder_keys,
+    build_remote_adapter,
+    build_signing_trust,
 )
 from app.infrastructure.persistence.connection import MongoConnectionManager
 from app.infrastructure.persistence.memory_db import MemoryConnectionManager
+from app.infrastructure.persistence.audit_chain import AuditChain, derive_chain_key
 from app.infrastructure.persistence.indexes import (
     AUDIT_EVENTS_COLLECTION,
     AUDIT_OUTBOX_COLLECTION,
@@ -141,6 +217,7 @@ from app.infrastructure.persistence.indexes import (
 from app.application.ports.oid4vci_repository import CredentialOfferRepository
 from app.application.ports.oid4vp_repository import VerificationSessionRepository
 from app.infrastructure.persistence.oid4vci_repository import MongoCredentialOfferRepository
+from app.infrastructure.persistence.oid4vci_transient_store import Oid4vciTransientStore
 from app.infrastructure.persistence.blockchain_anchor_repository import (
     MongoBlockchainAnchorRepository,
 )
@@ -204,16 +281,29 @@ _ISSUER_DID_FIXTURE = (
 _VALIDATOR = CredentialProfileValidator()
 _CANONICALIZER = JcsCanonicalizer()
 _SIGNER = Ed25519CredentialSigner()
-_KEY_PROVIDER = LocalIssuerKeyProvider()
-_HOLDER_KEY_PROVIDER = LocalHolderKeyProvider()
-_HOLDER_SIGNER = LocalDevelopmentHolderSigner(_HOLDER_KEY_PROVIDER)
+_KEY_MANAGEMENT_SETTINGS = load_key_management_settings()
+_SIGNING_TRUST_SETTINGS = load_signing_trust_settings()
+# Raises, and so stops startup, when a production-like process has no complete
+# KMS configuration. There is no fallback to a local key.
+_SIGNING_TRUST = build_signing_trust(
+    _SIGNING_TRUST_SETTINGS,
+    _KEY_MANAGEMENT_SETTINGS,
+)
+_KEY_PROVIDER = _SIGNING_TRUST.credential_provider
+_HOLDER_KEY_PROVIDER, _HOLDER_SIGNER = build_legacy_holder_keys(
+    _KEY_MANAGEMENT_SETTINGS.environment
+)
 _DID_RESOLUTION_SETTINGS = load_did_resolution_settings()
 # The platform's own issuer DID is pinned to its local document; only other
 # did:web identifiers use the network resolver (HTTPS, SSRF-checked, pinned IP).
 _DID_RESOLVER = CompositeDidResolver(
     {
         "web": PinnedDidWebResolver(
-            {SYNTHETIC_ISSUER_DID: _ISSUER_DID_FIXTURE},
+            (
+                {SYNTHETIC_ISSUER_DID: _ISSUER_DID_FIXTURE}
+                if _SIGNING_TRUST.uses_development_keys
+                else {}
+            ),
             fallback=DidWebResolver(
                 allow_insecure_http=_DID_RESOLUTION_SETTINGS.allow_insecure_http,
                 insecure_http_hosts=_DID_RESOLUTION_SETTINGS.insecure_http_hosts,
@@ -227,7 +317,6 @@ _MONGO_SETTINGS = load_mongo_settings()
 _STATUS_LIST_SETTINGS = load_status_list_settings()
 _AUDIT_OUTBOX_SETTINGS = load_audit_outbox_settings()
 _HOLDER_WALLET_SETTINGS = load_holder_wallet_settings()
-_KEY_MANAGEMENT_SETTINGS = load_key_management_settings()
 # When MongoDB is disabled (offline / host dev mode), use the in-memory adapter
 # so all collection reads return seeded demo data instead of raising 503.
 if _MONGO_SETTINGS.enabled:
@@ -247,7 +336,7 @@ _AUTHORIZATION_SERVICE = AuthorizationService()
 _STATUS_LIST_GENERATOR = StatusListDocumentGenerator(
     canonicalizer=_CANONICALIZER,
     signer=_SIGNER,
-    key_provider=_KEY_PROVIDER,
+    key_provider=_SIGNING_TRUST.status_provider,
 )
 
 bearer_scheme = HTTPBearer(
@@ -377,9 +466,36 @@ def get_audit_event_repository(
         get_mongo_connection_manager
     ),
 ) -> AuditEventRepository:
-    return MongoAuditEventRepository(
-        manager.database[AUDIT_EVENTS_COLLECTION]
+    return _chained_audit_repository(manager)
+
+
+def get_audit_checkpoint_service(
+    manager: MongoConnectionManager = Depends(get_mongo_connection_manager),
+) -> Any:
+    """P-04 outside checkpoints, or None when no checkpoint store is configured."""
+    import os
+
+    from app.application.services.audit_checkpoint import (
+        AuditCheckpointService,
+        FileCheckpointStore,
+        derive_checkpoint_key,
     )
+
+    path = os.getenv("IDENTITY_AUDIT_CHECKPOINT_PATH", "").strip()
+    if not path:
+        return None
+    root = get_revocation_ledger_settings().mac_key
+    collection = manager.database[AUDIT_EVENTS_COLLECTION]
+    return AuditCheckpointService(AuditChain(collection, derive_chain_key(root)), FileCheckpointStore(path),
+                                  derive_checkpoint_key(root), clock=lambda: datetime.now(UTC))
+
+
+def _chained_audit_repository(
+    manager: MongoConnectionManager,
+) -> MongoAuditEventRepository:
+    collection = manager.database[AUDIT_EVENTS_COLLECTION]
+    key = derive_chain_key(get_revocation_ledger_settings().mac_key)
+    return MongoAuditEventRepository(collection, AuditChain(collection, key))
 
 
 def get_status_list_entry_repository(
@@ -469,6 +585,84 @@ def get_optional_holder_wallet_repository(
     )
 
 
+_LEDGER_SETTINGS = load_revocation_ledger_settings()
+_STEP_UP_SETTINGS = load_step_up_settings()
+_WEBAUTHN_SETTINGS = load_webauthn_settings()
+_LEDGER_CACHE = LedgerVerificationCache()
+_LEDGER_CLIENT: MongoClient[dict[str, Any]] | None = None
+
+
+def get_revocation_ledger_settings():
+    return _LEDGER_SETTINGS
+
+
+def revocation_ledger_collection(manager: MongoConnectionManager) -> Any:
+    """The dedicated append-only principal when configured. Otherwise, in
+    development only, a collection in the application database."""
+    global _LEDGER_CLIENT
+    if _LEDGER_SETTINGS.uri is None:
+        return manager.database[REVOCATION_LEDGER_COLLECTION]
+    if _LEDGER_CLIENT is None:
+        _LEDGER_CLIENT = MongoClient(
+            _LEDGER_SETTINGS.uri,
+            serverSelectionTimeoutMS=3_000,
+            appname="secure-ssi-revocation-ledger",
+        )
+    return _LEDGER_CLIENT[_LEDGER_SETTINGS.database][
+        REVOCATION_LEDGER_COLLECTION
+    ]
+
+
+def build_revocation_ledger(
+    manager: MongoConnectionManager,
+    *,
+    clock: Clock,
+) -> RevocationLedgerService:
+    anchor = (
+        None
+        if _LEDGER_SETTINGS.anchor_path is None
+        else FileLedgerAnchor(
+            _LEDGER_SETTINGS.anchor_path,
+            mac_key=_LEDGER_SETTINGS.mac_key,
+        )
+    )
+    return RevocationLedgerService(
+        repository=MongoRevocationLedgerRepository(
+            revocation_ledger_collection(manager)
+        ),
+        mac_key=_LEDGER_SETTINGS.mac_key,
+        clock=clock,
+        anchor=anchor,
+        anchor_required=is_production_like(_LEDGER_SETTINGS.environment),
+        anchor_bootstrap=_LEDGER_SETTINGS.anchor_bootstrap,
+        cache=_LEDGER_CACHE,
+        full_verify_seconds=_LEDGER_SETTINGS.full_verify_seconds,
+    )
+
+
+def build_revocation_reconciliation(
+    manager: MongoConnectionManager,
+    *,
+    clock: Clock,
+) -> RevocationReconciliationService:
+    return RevocationReconciliationService(
+        ledger=build_revocation_ledger(manager, clock=clock),
+        credentials=manager.database[CREDENTIALS_COLLECTION],
+        clock=clock,
+    )
+
+
+def prepare_revocation_ledger(manager: MongoConnectionManager) -> None:
+    ensure_revocation_ledger_indexes(revocation_ledger_collection(manager))
+
+
+def get_revocation_ledger(
+    manager: MongoConnectionManager = Depends(get_mongo_connection_manager),
+    clock: Clock = Depends(get_clock),
+) -> RevocationLedgerService:
+    return build_revocation_ledger(manager, clock=clock)
+
+
 def get_status_list_service(
     entry_repository: CredentialStatusEntryRepository = Depends(
         get_status_list_entry_repository
@@ -478,8 +672,12 @@ def get_status_list_service(
     ),
     settings: StatusListSettings = Depends(get_status_list_settings),
     clock: Clock = Depends(get_clock),
+    revocation_ledger: RevocationLedgerService = Depends(
+        get_revocation_ledger
+    ),
 ) -> StatusListService:
     return StatusListService(
+        revocation_ledger=revocation_ledger,
         entry_repository=entry_repository,
         status_list_repository=status_list_repository,
         generator=_STATUS_LIST_GENERATOR,
@@ -501,9 +699,7 @@ def build_audit_outbox_delivery_service(
             manager.database[AUDIT_OUTBOX_COLLECTION],
             manager.database[CREDENTIALS_COLLECTION],
         ),
-        audit_repository=MongoAuditEventRepository(
-            manager.database[AUDIT_EVENTS_COLLECTION]
-        ),
+        audit_repository=_chained_audit_repository(manager),
         settings=settings,
         clock=clock,
         metrics=INTERNAL_METRICS,
@@ -755,8 +951,12 @@ def get_credential_revocation_service(
         get_audit_event_repository
     ),
     clock: Clock = Depends(get_clock),
+    revocation_ledger: RevocationLedgerService = Depends(
+        get_revocation_ledger
+    ),
 ) -> CredentialRevocationService:
     return CredentialRevocationService(
+        revocation_ledger=revocation_ledger,
         revocation_repository=revocation_repository,
         status_list_service=status_list_service,
         audit_delivery_service=audit_delivery_service,
@@ -772,6 +972,81 @@ def get_access_token_service(
     return JwtAccessTokenService(settings)
 
 
+def get_token_revocation_store_for(
+    manager: MongoConnectionManager = Depends(get_mongo_connection_manager),
+) -> Any:
+    """Durable whenever MongoDB is on. The in-memory store is host-dev only."""
+    if not _MONGO_SETTINGS.enabled:
+        return None
+    return MongoTokenRevocationStore(
+        manager.database[SESSION_REVOCATIONS_COLLECTION]
+    )
+
+
+def get_signing_trust():
+    return _SIGNING_TRUST
+
+
+def get_issuer_signing_check() -> Callable[[str], bool]:
+    """Yes/no: does the configured credential key provider serve this issuer DID (TASK 17). No key material."""
+    return _KEY_PROVIDER.supports_issuer
+
+
+def get_key_providers() -> dict[str, ExternalKeyProvider]:
+    return _KEY_PROVIDERS
+
+
+def get_step_up_settings() -> StepUpSettings:
+    return _STEP_UP_SETTINGS
+
+
+def get_step_up_service(
+    manager: MongoConnectionManager = Depends(get_mongo_connection_manager),
+    settings: AuthSettings = Depends(get_auth_settings),
+    clock: Clock = Depends(get_clock),
+) -> StepUpService:
+    return StepUpService(
+        factors=manager.database[MFA_FACTORS_COLLECTION],
+        tokens=manager.database[STEP_UP_TOKENS_COLLECTION],
+        settings=_STEP_UP_SETTINGS,
+        issuer=settings.jwt_issuer,
+        clock=clock,
+    )
+
+
+def build_dual_control_service(
+    manager: MongoConnectionManager,
+    *,
+    clock: Clock,
+) -> DualControlService:
+    return DualControlService(
+        operations=manager.database[DUAL_CONTROL_COLLECTION],
+        clock=clock,
+    )
+
+
+def get_webauthn_service(
+    manager: MongoConnectionManager = Depends(get_mongo_connection_manager),
+    step_up: StepUpService = Depends(get_step_up_service),
+    clock: Clock = Depends(get_clock),
+) -> WebAuthnService:
+    return WebAuthnService(
+        credentials=manager.database[WEBAUTHN_CREDENTIALS_COLLECTION],
+        challenges=manager.database[WEBAUTHN_CHALLENGES_COLLECTION],
+        settings=_WEBAUTHN_SETTINGS,
+        step_up=step_up,
+        clock=clock,
+        factor_locks=manager.database[ACCOUNT_FACTOR_LOCKS_COLLECTION],
+    )
+
+
+def get_dual_control_service(
+    manager: MongoConnectionManager = Depends(get_mongo_connection_manager),
+    clock: Clock = Depends(get_clock),
+) -> DualControlService:
+    return build_dual_control_service(manager, clock=clock)
+
+
 def get_authentication_service(
     settings: AuthSettings = Depends(get_auth_settings),
     user_provider: UserProvider = Depends(get_user_provider),
@@ -779,14 +1054,133 @@ def get_authentication_service(
     token_service: AccessTokenService = Depends(get_access_token_service),
     clock: Clock = Depends(get_auth_clock),
     jti_generator: JtiGenerator = Depends(get_jti_generator),
+    revocation_store: Any = Depends(get_token_revocation_store_for),
 ) -> AuthenticationService:
     return AuthenticationService(
+        revocation_store=revocation_store,
         user_provider=user_provider,
         password_hasher=password_hasher,
         access_token_service=token_service,
         clock=clock,
         jti_generator=jti_generator,
         enabled=settings.enabled,
+    )
+
+
+_LOGIN_THROTTLE_SETTINGS = load_login_throttle_settings()
+
+
+def get_login_throttle_settings() -> LoginThrottleSettings:
+    return _LOGIN_THROTTLE_SETTINGS
+
+
+def get_login_throttle(
+    manager: MongoConnectionManager = Depends(get_mongo_connection_manager),
+    settings: LoginThrottleSettings = Depends(get_login_throttle_settings),
+    clock: Clock = Depends(get_auth_clock),
+) -> LoginThrottle:
+    """Disabled (the default) means no database access and no behaviour change."""
+    collection = manager.database[LOGIN_THROTTLE_COLLECTION] if settings.enabled else None
+    return LoginThrottle(settings, collection=collection, clock=clock)
+
+
+_EMAIL_SETTINGS = load_email_settings()
+_EMAIL_SENDER = build_email_sender(_EMAIL_SETTINGS)
+_PASSWORD_RESET_SETTINGS = load_password_reset_settings()
+_EMAIL_VERIFICATION_SETTINGS = load_email_verification_settings()
+_NOTIFICATION_DISPATCHER = NotificationDispatcher()
+
+
+def get_email_settings() -> EmailSettings:
+    return _EMAIL_SETTINGS
+
+
+def get_email_sender() -> EmailSender:
+    return _EMAIL_SENDER
+
+
+def get_password_reset_settings() -> PasswordResetSettings:
+    return _PASSWORD_RESET_SETTINGS
+
+
+def get_email_verification_settings() -> EmailVerificationSettings:
+    return _EMAIL_VERIFICATION_SETTINGS
+
+
+def get_notification_dispatcher() -> Any:
+    """Sends notices off the request thread; tests swap in an inline dispatcher."""
+    return _NOTIFICATION_DISPATCHER
+
+
+def get_security_notifier(
+    manager: MongoConnectionManager = Depends(get_mongo_connection_manager),
+    user_provider: UserProvider = Depends(get_user_provider),
+    sender: EmailSender = Depends(get_email_sender),
+    reset_settings: PasswordResetSettings = Depends(get_password_reset_settings),
+    clock: Clock = Depends(get_clock),
+) -> SecurityNotifier:
+    def find_username(user_id: str) -> str | None:
+        record = user_provider.find_by_id(user_id)
+        return record.user.username if record is not None else None
+
+    return SecurityNotifier(
+        sender=sender,
+        records=manager.database[SECURITY_NOTIFICATIONS_COLLECTION],
+        find_username=find_username,
+        clock=clock,
+        link_minutes=reset_settings.token_ttl_seconds // 60,
+        verification_hours=max(1, _EMAIL_VERIFICATION_SETTINGS.token_ttl_seconds // 3600),
+    )
+
+
+def get_account_security_state(
+    manager: MongoConnectionManager = Depends(get_mongo_connection_manager),
+    reset_settings: PasswordResetSettings = Depends(get_password_reset_settings),
+    clock: Clock = Depends(get_clock),
+) -> AccountSecurityState:
+    return AccountSecurityState(
+        manager.database[ACCOUNT_SECURITY_STATE_COLLECTION],
+        clock=clock,
+        hold=timedelta(days=reset_settings.factor_change_hold_days),
+    )
+
+
+def get_password_reset_service(
+    manager: MongoConnectionManager = Depends(get_mongo_connection_manager),
+    users: UserRepository = Depends(get_user_repository),
+    hasher: PasswordHasherPort = Depends(get_password_hasher),
+    state: AccountSecurityState = Depends(get_account_security_state),
+    settings: PasswordResetSettings = Depends(get_password_reset_settings),
+    email: EmailSettings = Depends(get_email_settings),
+    clock: Clock = Depends(get_clock),
+) -> PasswordResetService:
+    return PasswordResetService(
+        settings=settings,
+        email_available=email.deliverable,
+        tokens=manager.database[PASSWORD_RESET_TOKENS_COLLECTION],
+        requests=manager.database[PASSWORD_RESET_REQUESTS_COLLECTION],
+        state=state,
+        users=users,
+        hasher=hasher,
+        clock=clock,
+    )
+
+
+def get_email_verification_service(
+    manager: MongoConnectionManager = Depends(get_mongo_connection_manager),
+    users: UserRepository = Depends(get_user_repository),
+    settings: EmailVerificationSettings = Depends(get_email_verification_settings),
+    email: EmailSettings = Depends(get_email_settings),
+    clock: Clock = Depends(get_clock),
+) -> EmailVerificationService:
+    return EmailVerificationService(
+        settings=settings,
+        email_available=email.deliverable,
+        tokens=manager.database[EMAIL_VERIFICATION_TOKENS_COLLECTION],
+        requests=manager.database[EMAIL_VERIFICATION_REQUESTS_COLLECTION],
+        state=manager.database[EMAIL_VERIFICATION_STATE_COLLECTION],
+        users=users,
+        clock=clock,
     )
 
 
@@ -1062,9 +1456,8 @@ def _provider_aware_holder_signer(
         providers=_KEY_PROVIDERS,
         legacy_provider=_HOLDER_KEY_PROVIDER,
         legacy_signer=_HOLDER_SIGNER,
-        allow_legacy_fallback=(
+        allow_legacy_fallback=not is_production_like(
             _KEY_MANAGEMENT_SETTINGS.environment
-            not in {"production", "prod", "staging"}
         ),
         metrics=INTERNAL_METRICS,
         audit_delivery_service=audit_delivery,
@@ -1079,34 +1472,17 @@ def _build_key_providers(
         settings.development_provider_enabled
         and "development" in settings.enabled_providers
     ):
+        from app.infrastructure.key_management.development_provider import (
+            DevelopmentExternalKeyProvider,
+        )
+
         development = DevelopmentExternalKeyProvider()
         providers[development.name] = development
     if settings.remote_provider_name in settings.enabled_providers:
-        authentication = (
-            NoProviderAuthentication()
-            if settings.remote_auth_token_env is None
-            else EnvironmentBearerAuthentication(
-                settings.remote_auth_token_env
-            )
-        )
-        remote = GenericRemoteKmsAdapter(
-            name=settings.remote_provider_name,
-            base_url=settings.remote_base_url or "",
-            transport=UrllibKmsHttpTransport(
-                tls_verify=settings.tls_verify,
-                client_certificate_path=(
-                    settings.client_certificate_path
-                ),
-                client_key_path=settings.client_key_path,
-            ),
-            authentication=authentication,
-            request_timeout_seconds=settings.request_timeout_seconds,
-            retry_count=settings.retry_count,
-            retry_backoff_ms=settings.retry_backoff_ms,
-            circuit_failure_threshold=(
-                settings.circuit_failure_threshold
-            ),
-            circuit_reset_seconds=settings.circuit_reset_seconds,
+        remote = build_remote_adapter(
+            settings,
+            token_environment_variable=settings.remote_auth_token_env,
+            client_purpose="holder-key-signing",
         )
         providers[remote.name] = remote
     return providers
@@ -1140,14 +1516,19 @@ def get_oid4vci_service(
     status_list_service: StatusListService = Depends(get_status_list_service),
     credential_issuance_service: CredentialApiService = Depends(get_credential_issuance_api_service),
     wallet_repo: HolderWalletRepository = Depends(get_holder_wallet_repository),
+    manager: MongoConnectionManager = Depends(get_mongo_connection_manager),
 ) -> Oid4vciService:
     return Oid4vciService(
+        # SEC-02/COND-A: nonces and access tokens in the shared database, never in this process.
+        transient_store=Oid4vciTransientStore.for_database(manager.database),
         offer_repository=offer_repo,
         credential_repository=credential_repo,
         audit_repository=audit_repo,
         status_list_service=status_list_service,
         credential_issuance_service=credential_issuance_service,
         wallet_repository=wallet_repo,
+        # Fails closed in production-like environments when the identifier is missing or unsafe.
+        base_issuer_url=load_oid4vci_issuer_settings().credential_issuer,
     )
 
 
@@ -1178,6 +1559,12 @@ def get_trust_registry_service(
     return service
 
 
+def _request_object_signer():
+    from app.config.request_object_settings import request_object_signer
+
+    return request_object_signer()
+
+
 def get_oid4vp_service(
     session_repo: VerificationSessionRepository = Depends(get_verification_session_repository),
     credential_repo: CredentialRepository = Depends(get_credential_repository),
@@ -1199,6 +1586,7 @@ def get_oid4vp_service(
         trust_registry_service=trust_registry_service,
         did_resolver=combined_resolver,
         canonicalizer=_CANONICALIZER,
+        request_signer=_request_object_signer(),
     )
 
 
@@ -1249,3 +1637,47 @@ def get_blockchain_bridge(
     # connectivity only. They must remain observable when MongoDB is down;
     # anchor read/write routes inject their repository separately.
     return BlockchainBridge()
+
+
+def get_reissuance_service(
+    wallets: HolderWalletService = Depends(get_holder_wallet_service),
+    credentials: CredentialRepository = Depends(get_credential_repository),
+    manager: MongoConnectionManager = Depends(get_mongo_connection_manager),
+    clock: Clock = Depends(get_clock),
+) -> ReissuanceService:
+    return ReissuanceService(
+        requests=manager.database[REISSUANCE_COLLECTION],
+        wallets=wallets,
+        credentials=credentials,
+        ledger=build_revocation_ledger(manager, clock=clock),
+        clock=clock,
+    )
+
+
+def get_wallet_backup_service(
+    wallets: HolderWalletService = Depends(get_holder_wallet_service),
+    credentials: CredentialRepository = Depends(get_credential_repository),
+    status_lists: Any = Depends(get_status_list_repository),
+    audits: Any = Depends(get_audit_event_repository),
+    manager: MongoConnectionManager = Depends(get_mongo_connection_manager),
+    clock: Clock = Depends(get_clock),
+    status_list_service: StatusListService = Depends(get_status_list_service),
+) -> "WalletBackupService":
+    from app.application.services.wallet_backup_service import WalletBackupService
+    from app.infrastructure.persistence.indexes import (
+        WALLET_BACKUPS_COLLECTION,
+        WALLET_RESTORE_JOBS_COLLECTION,
+    )
+
+    return WalletBackupService(
+        wallets=wallets,
+        credentials=credentials,
+        status_lists=status_lists,
+        proof_service=_credential_proof_service(clock=clock),
+        audits=audits,
+        backups=manager.database[WALLET_BACKUPS_COLLECTION],
+        restore_jobs=manager.database[WALLET_RESTORE_JOBS_COLLECTION],
+        clock=clock,
+        revocation_ledger=build_revocation_ledger(manager, clock=clock),
+        status_list_service=status_list_service,
+    )

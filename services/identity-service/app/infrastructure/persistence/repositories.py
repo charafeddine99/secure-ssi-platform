@@ -29,6 +29,7 @@ from app.domain.persistence import (
     PersistedUser,
     PersistenceUnavailableError,
 )
+from app.infrastructure.persistence.audit_chain import AuditChain, AuditChainReport
 from app.infrastructure.persistence.mappers import (
     AuditEventDocumentMapper,
     CredentialDocumentMapper,
@@ -371,14 +372,23 @@ class MongoAuditEventRepository:
     def __init__(
         self,
         collection: Collection[dict[str, Any]],
+        chain: AuditChain | None = None,
     ) -> None:
         self._collection = collection
+        self._chain = chain
+
+    def verify_chain(self) -> AuditChainReport:
+        if self._chain is None:
+            return AuditChainReport("NOT_CONFIGURED", 0, 0)
+        return self._chain.verify()
 
     def append(self, event: AuditEvent) -> AuditEvent:
+        document = AuditEventDocumentMapper.to_document(event)
         try:
-            self._collection.insert_one(
-                AuditEventDocumentMapper.to_document(event)
-            )
+            if self._chain is None:
+                self._collection.insert_one(document)
+            else:
+                self._chain.insert(document)
         except DuplicateKeyError as error:
             raise DuplicateEntityError(
                 "An audit event with the same id already exists."
@@ -473,6 +483,73 @@ class MongoAuditEventRepository:
             )
         except PyMongoError as error:
             raise _unavailable("scoped audit event listing") from error
+
+    def list_by_organization(
+        self,
+        organization_id: str,
+        *,
+        event_types: tuple[AuditEventType, ...] = (),
+        since: datetime | None = None,
+        until: datetime | None = None,
+        limit: int = 50,
+        skip: int = 0,
+        issuer_windows: tuple[tuple[str, datetime, datetime | None], ...] = (),
+        session_ids: tuple[str, ...] = (),
+    ) -> tuple[AuditEvent, ...]:
+        """Events of one organization, newest first. The id is an exact match, never a pattern.
+
+        Tagged events carry metadata.organizationId. Issue and verify events are reached through links the
+        caller derived on the server (TASK 13): the organization's did:web within the windows its issuer
+        capability was active, and the verification sessions it owns.
+        """
+        if not isinstance(organization_id, str) or not organization_id:
+            return ()
+        if not 0 <= skip <= 100_000:
+            raise ValueError("Audit list offset must be between 0 and 100000.")
+        wanted = {event_type.value for event_type in event_types} if event_types else None
+
+        def branch(base: dict[str, Any], types: set[str] | None, start: datetime | None = None,
+                   end: datetime | None = None) -> dict[str, Any] | None:
+            chosen = types if wanted is None else (wanted if types is None else types & wanted)
+            if chosen is not None and not chosen:
+                return None
+            query = dict(base)
+            if chosen is not None:
+                query["eventType"] = {"$in": sorted(chosen)}
+            lower = max((value for value in (since, start) if value is not None), default=None)
+            upper = min((value for value in (until, end) if value is not None), default=None)
+            window: dict[str, Any] = {}
+            if lower is not None:
+                window["$gte"] = lower
+            if upper is not None:
+                window["$lt"] = upper
+            if window:
+                query["createdAt"] = window
+            return query
+
+        branches = [branch({"metadata.organizationId": organization_id}, None)]
+        for did, start, end in issuer_windows:
+            branches.append(branch({"actorId": did}, set(ORGANIZATION_ISSUE_EVENTS), start, end))
+        if session_ids:
+            branches.append(branch({"metadata.session_id": {"$in": list(session_ids)}},
+                                   set(ORGANIZATION_VERIFY_EVENTS)))
+        branches = [item for item in branches if item is not None]
+        if not branches:
+            return ()
+        query: dict[str, Any] = branches[0] if len(branches) == 1 else {"$or": branches}
+        try:
+            cursor = self._collection.find(query).sort("createdAt", DESCENDING)
+            if skip:
+                cursor = cursor.skip(skip)
+            cursor = cursor.limit(_bounded_limit(limit))
+            return tuple(AuditEventDocumentMapper.from_document(document) for document in cursor)
+        except PyMongoError as error:
+            raise _unavailable("organization audit event listing") from error
+
+
+#: Issue and verify events an organization's audit view reaches through server-derived links (TASK 13).
+ORGANIZATION_ISSUE_EVENTS = (AuditEventType.VC_SIGNED.value,)
+ORGANIZATION_VERIFY_EVENTS = (AuditEventType.VC_VERIFIED.value, AuditEventType.PRESENTATION_REJECTED.value)
 
 
 class MongoRevocationRepository:

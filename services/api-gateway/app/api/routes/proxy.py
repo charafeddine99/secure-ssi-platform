@@ -1,10 +1,11 @@
 import json
+import re
 import uuid
 from typing import Any
 from datetime import datetime, timezone
 import httpx
 from fastapi import APIRouter, Request, Response, status
-from app.core.config import CORS_ORIGINS, IDENTITY_SERVICE_URL, FRAUD_SERVICE_URL, RECOVERY_SERVICE_URL
+from app.core.config import BIOMETRIC_SERVICE_URL, CORS_ORIGINS, IDENTITY_SERVICE_URL, FRAUD_SERVICE_URL, RECOVERY_SERVICE_URL
 from app.core.session import (
     CLIENT_HEADER,
     clear_session_cookie,
@@ -13,10 +14,15 @@ from app.core.session import (
     session_token,
     set_session_cookie,
 )
+from app.core.shared_state import UNAVAILABLE_RETRY_AFTER, SharedStateUnavailable
+from app.core.spray_guard import SPRAY_GUARD
+from app.core.telemetry import client_address
 
 router = APIRouter(prefix="/api/v1", tags=["API Gateway Facade & Proxy"])
 
 MAX_PAYLOAD_BYTES = 1024 * 1024  # 1 MB
+# host or host:port only: no scheme, path, userinfo or whitespace.
+_FORWARDED_HOST = re.compile(r"[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?")
 MAX_JSON_DEPTH = 16
 HTTP_413 = getattr(status, "HTTP_413_CONTENT_TOO_LARGE", getattr(status, "HTTP_413_REQUEST_ENTITY_TOO_LARGE", 413))
 
@@ -131,9 +137,17 @@ async def forward_request(target_url: str, request: Request) -> Response:
     headers = {
         name: value
         for name, value in request.headers.items()
-        if name.lower() not in {"host", "content-length", "cookie", CLIENT_HEADER}
+        if name.lower()
+        not in {"host", "content-length", "cookie", CLIENT_HEADER, "x-forwarded-host", "x-forwarded-proto"}
         and not name.lower().startswith(forbidden_context_headers)
     }
+    # The address the caller used, so services can build links a browser can open
+    # instead of their internal Docker hostname. Always set here, never passed through.
+    caller_host = request.headers.get("host", "")
+    if _FORWARDED_HOST.fullmatch(caller_host):
+        headers["x-forwarded-host"] = caller_host
+        caller_proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+        headers["x-forwarded-proto"] = caller_proto if caller_proto in {"http", "https"} else request.url.scheme
     headers["x-correlation-id"] = correlation_id
     cookie_token = session_token(request)
     used_cookie = False
@@ -289,12 +303,49 @@ async def get_system_status():
         "database": database_info
     }
 
+def _sign_in_unavailable(request: Request):
+    correlation_id = getattr(request.state, "correlation_id", str(uuid.uuid4()))
+    unavailable = error_response(
+        "SIGN_IN_UNAVAILABLE",
+        "Sign-in is briefly unavailable. Try again in a few seconds.",
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+        correlation_id,
+    )
+    unavailable.headers["Retry-After"] = str(UNAVAILABLE_RETRY_AFTER)
+    return unavailable
+
+
 # 1. Identity Service Proxy
 @router.api_route("/identity/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH"])
 async def proxy_identity(path: str, request: Request):
     normalized = path.lstrip("/")
     target = f"{IDENTITY_SERVICE_URL}/api/v1/{normalized}"
+    sign_in = request.method == "POST" and normalized == "auth/token" and SPRAY_GUARD.enabled
+    if sign_in:
+        # Password-spraying guard (GATEWAY_LOGIN_SPRAY_GUARD_ENABLED): pauses one source's sign-in after many
+        # different accounts failed from it; the per-IP rate limit and per-account throttle still apply.
+        source = client_address(request)
+        account = SPRAY_GUARD.account_ref(await request.body())
+        try:
+            wait = await SPRAY_GUARD.wait_seconds(source, account)
+        except SharedStateUnavailable:
+            return _sign_in_unavailable(request)
+        if wait is not None:
+            correlation_id = getattr(request.state, "correlation_id", str(uuid.uuid4()))
+            paused = error_response(
+                "SIGN_IN_PAUSED",
+                "Too many failed sign-ins from this network. Try again later.",
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                correlation_id,
+            )
+            paused.headers["Retry-After"] = str(wait)
+            return paused
     resp = await forward_request(target, request)
+    if sign_in:
+        try:
+            await SPRAY_GUARD.observe(source, account, resp.status_code)
+        except SharedStateUnavailable:
+            pass  # the answer is already decided; the store outage is logged by SharedState
     if request.method == "POST" and is_web_client(request):
         if normalized == "auth/token" and resp.status_code == status.HTTP_200_OK:
             return move_token_to_cookie(resp)
@@ -376,6 +427,28 @@ async def proxy_recovery(path: str, request: Request):
         if fallback_resp.status_code != 404:
             return fallback_resp
     return resp
+
+# 3.05 Biometric Service Proxy (face check for recovery; optional)
+_BIOMETRIC_PATH = re.compile(r"(status|consent|challenges|enrollment|verifications)")
+
+
+@router.api_route("/biometric/{path:path}", methods=["GET", "POST", "DELETE"])
+async def proxy_biometric(path: str, request: Request):
+    normalized = path.strip("/")
+    correlation_id = getattr(request.state, "correlation_id", str(uuid.uuid4()))
+    if not _BIOMETRIC_PATH.fullmatch(normalized):
+        return error_response("NOT_FOUND", "Unknown biometric endpoint.", status.HTTP_404_NOT_FOUND, correlation_id)
+    resp = await forward_request(f"{BIOMETRIC_SERVICE_URL}/api/v1/biometric/{normalized}", request)
+    if resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE and b"SERVICE_UNAVAILABLE" in resp.body:
+        # The optional service is not running here: say so in the shape the web app reads.
+        return Response(
+            content=json.dumps({"detail": "Face check is not offered on this server.", "code": "BIOMETRIC_UNAVAILABLE"}).encode(),
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            media_type="application/json",
+            headers={"X-Correlation-ID": correlation_id, "Cache-Control": "no-store"},
+        )
+    return resp
+
 
 # 3.1 Direct Guardians Proxy
 @router.api_route("/guardians", methods=["GET", "POST"])

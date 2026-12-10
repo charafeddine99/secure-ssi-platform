@@ -18,6 +18,8 @@ HSTS_ENABLED = parse_boolean(
 IDENTITY_SERVICE_URL = os.getenv("IDENTITY_SERVICE_URL", "http://127.0.0.1:8001")
 FRAUD_SERVICE_URL = os.getenv("FRAUD_SERVICE_URL", "http://127.0.0.1:8002")
 RECOVERY_SERVICE_URL = os.getenv("RECOVERY_SERVICE_URL", "http://127.0.0.1:8003")
+# Optional (compose profile "biometric"); unreachable means the face check is not offered.
+BIOMETRIC_SERVICE_URL = os.getenv("BIOMETRIC_SERVICE_URL", "http://127.0.0.1:8004")
 
 # Strict CORS origins for trusted Web3 client portals
 raw_cors = os.getenv("CORS_ORIGINS", "")

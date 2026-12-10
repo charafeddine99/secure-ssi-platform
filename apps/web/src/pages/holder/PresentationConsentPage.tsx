@@ -16,6 +16,7 @@ import { Card, DataGrid, Table } from "../../components/ui/Card.tsx";
 import { Button, ButtonLink } from "../../components/ui/Button.tsx";
 import { Checkbox } from "../../components/ui/Field.tsx";
 import { Alert } from "../../components/ui/Alert.tsx";
+import { Badge } from "../../components/ui/StatusBadge.tsx";
 import { IdentifierText } from "../../components/ui/IdentifierText.tsx";
 import { ErrorState, LoadingState } from "../../components/ui/States.tsx";
 import { PolicyBanner, VerificationMatrix } from "../../components/ssi/VerificationMatrix.tsx";
@@ -23,6 +24,7 @@ import { useAsync } from "../../lib/useAsync.ts";
 import { describeError } from "../../lib/http.ts";
 import { formatDateTime, humanize, renderClaimValue } from "../../lib/format.ts";
 import { getOid4vpSubmissionErrorMessage, type Oid4vpSubmissionStage } from "../../utils/oid4vpSubmissionError.ts";
+import { arrivalFromQuery, trustWarnings } from "../../utils/verifierTrust.ts";
 
 interface ConsentContext {
   request: Oid4vpHolderRequest;
@@ -76,9 +78,14 @@ export const PresentationConsentPage: React.FC = () => {
     return new URLSearchParams(location.search).get("sessionId") ?? "";
   }, [location.search, location.state]);
 
+  const arrival = React.useMemo(() => arrivalFromQuery(new URLSearchParams(location.search)), [location.search]);
   const context = useAsync(() => loadConsentContext(sessionId), [sessionId]);
   const [selectedId, setSelectedId] = React.useState("");
   const [consent, setConsent] = React.useState(false);
+  // QR relay defence (A + C): strong warnings need their own acknowledgement before Approve is enabled.
+  const [acknowledged, setAcknowledged] = React.useState(false);
+  const warnings = context.status === "success" ? trustWarnings(context.data.request.verifierTrust, arrival) : [];
+  const needsAcknowledgement = warnings.some((warning) => warning.strong);
   const [busy, setBusy] = React.useState<"approve" | "reject" | "retry" | null>(null);
   const [prepared, setPrepared] = React.useState<Parameters<typeof submitOid4vpDirectPost>[0] | null>(null);
   const [blocked, setBlocked] = React.useState(false);
@@ -105,6 +112,7 @@ export const PresentationConsentPage: React.FC = () => {
 
   const onApprove = async () => {
     if (context.status !== "success" || !selected || !consent || prepared || blocked || claimEntries.length === 0) return;
+    if (needsAcknowledgement && !acknowledged) return;
     const { request, wallet } = context.data;
     setBusy("approve");
     setOutcome(null);
@@ -191,12 +199,21 @@ export const PresentationConsentPage: React.FC = () => {
         <>
           <Card title="Who is asking">
             <DataGrid items={[
-              { label: "Verifier", value: <IdentifierText value={context.data.request.clientId || context.data.request.verifierDid} label="verifier" /> },
+              { label: "Organization", value: context.data.request.verifierTrust.status === "REGISTERED"
+                ? <span><strong>{context.data.request.verifierTrust.name}</strong>{context.data.request.verifierTrust.officialDomain && <span className="text-secondary"> · {context.data.request.verifierTrust.officialDomain}</span>}<span className="ms-2"><Badge tone="success">Registered verifier</Badge></span></span>
+                : <Badge tone="danger">{context.data.request.verifierTrust.status === "UNKNOWN" ? "Could not be checked" : context.data.request.verifierTrust.status === "NOT_ACTIVE" ? "Not active in the trust registry" : "Not in the trust registry"}</Badge> },
+              { label: "Verifier key", value: <IdentifierText value={context.data.request.clientId || context.data.request.verifierDid} label="verifier" /> },
               { label: "Purpose", value: context.data.request.purpose || "No purpose supplied" },
               { label: "Requested fields", value: context.data.request.requestedFields.length ? context.data.request.requestedFields.map(humanize).join(", ") : "Not listed" },
               { label: "Expires", value: formatDateTime(context.data.request.expiresAt) },
             ]} />
           </Card>
+
+          {warnings.map((warning) => (
+            <Alert key={warning.id} tone={warning.strong ? "danger" : "warning"} title={warning.title} live={warning.strong ? "assertive" : undefined}>
+              {warning.text}
+            </Alert>
+          ))}
 
           <Card title="What would be shared" flush>
             <div className="card-body">
@@ -275,7 +292,7 @@ export const PresentationConsentPage: React.FC = () => {
                 <div className="btn-list">
                   <Button
                     onClick={onApprove}
-                    disabled={!consent || !selected || prepared !== null || blocked || (busy !== null && busy !== "approve")}
+                    disabled={!consent || (needsAcknowledgement && !acknowledged) || !selected || prepared !== null || blocked || (busy !== null && busy !== "approve")}
                     loading={busy === "approve"}
                     icon={<IconSend aria-hidden="true" />}
                   >
@@ -293,6 +310,14 @@ export const PresentationConsentPage: React.FC = () => {
                 </div>
               )}
             >
+              {needsAcknowledgement && (
+                <Checkbox
+                  checked={acknowledged}
+                  onChange={(event) => setAcknowledged(event.target.checked)}
+                  disabled={busy !== null || prepared !== null || blocked}
+                  label="I have read the warnings above and I know this verifier and expected this request."
+                />
+              )}
               <Checkbox
                 className="mb-0"
                 checked={consent}

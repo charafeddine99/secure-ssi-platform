@@ -9,22 +9,20 @@ from app.api.v1.dependencies import (
     get_revocation_anchor_scheduler,
     get_credential_issuance_api_service,
     get_credential_revocation_service,
-    require_any_permission,
-    require_permission,
 )
 from app.application.services.credential_api_service import CredentialApiService
 from app.application.ports.repositories import CredentialRepository
 from app.application.services.credential_revocation_service import (
     CredentialRevocationService,
 )
-from app.domain.auth import AuthenticatedPrincipal
-from app.domain.permissions import Permission, Role
+from app.domain.permissions import Permission
 from app.domain.exceptions import PermissionDeniedError
 from app.api.v1.issuer_scope import (
     credential_issuer_did,
     issuer_did_for_authorization,
-    require_issuer_did,
 )
+from app.api.v1.org_scope import IssuerResolver, IssuerScope, get_issuer_resolver, issuer_scope
+from app.domain.organization import OrgPermission
 from app.schemas.credential_api import (
     ApiErrorResponse,
     CredentialCapabilitiesResponse,
@@ -91,12 +89,12 @@ ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
 def list_issued_credentials(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
-    principal: AuthenticatedPrincipal = Depends(
-        require_permission(Permission.CREDENTIALS_VERIFY)
+    scope: IssuerScope = Depends(
+        issuer_scope(OrgPermission.CREDENTIAL_ISSUE, Permission.CREDENTIALS_VERIFY)
     ),
     repository: CredentialRepository = Depends(get_credential_repository),
 ) -> IssuedCredentialListResponse:
-    issuer_did = require_issuer_did(principal)
+    issuer_did = scope.issuer_did
     records = repository.list_by_issuer(
         issuer_did,
         limit=limit + 1,
@@ -170,19 +168,19 @@ def validate_credential(
 )
 def sign_credential(
     envelope: CredentialEnvelope,
-    principal: AuthenticatedPrincipal = Depends(
-        require_permission(Permission.CREDENTIALS_SIGN)
+    scope: IssuerScope = Depends(
+        issuer_scope(OrgPermission.CREDENTIAL_ISSUE, Permission.CREDENTIALS_SIGN)
     ),
     service: CredentialApiService = Depends(
         get_credential_issuance_api_service
     ),
 ) -> CredentialSignResponse:
-    if Role.ADMIN not in principal.roles:
-        issuer_did = require_issuer_did(principal)
-        if credential_issuer_did(envelope.credential) != issuer_did:
-            raise PermissionDeniedError(
-                "The credential issuer does not match the authenticated issuer scope."
-            )
+    # The credential must name the DID the caller acts for: the account's DID (legacy) or the
+    # organization's approved did:web. No administrator exception.
+    if credential_issuer_did(envelope.credential) != scope.issuer_did:
+        raise PermissionDeniedError(
+            "The credential issuer does not match the authenticated issuer scope."
+        )
     credential = service.sign_credential(envelope.credential)
     return CredentialSignResponse(credential=credential)
 
@@ -251,8 +249,8 @@ def revoke_credential(
     payload: CredentialRevocationRequest,
     request: Request,
     background_tasks: BackgroundTasks,
-    principal: AuthenticatedPrincipal = Depends(
-        require_permission(Permission.CREDENTIALS_REVOKE)
+    scope: IssuerScope = Depends(
+        issuer_scope(OrgPermission.CREDENTIAL_REVOKE, Permission.CREDENTIALS_REVOKE)
     ),
     service: CredentialRevocationService = Depends(
         get_credential_revocation_service
@@ -261,14 +259,15 @@ def revoke_credential(
         get_revocation_anchor_scheduler
     ),
 ) -> CredentialStatusResponse:
-    caller_issuer_did = issuer_did_for_authorization(principal)
+    # Only the issuing authority: the service compares this DID with the credential's issuer.
+    principal = scope.principal
     result = service.revoke(
         credential_id,
         reason=payload.reason,
         revoked_by=principal.id,
         correlation_id=request.state.request_id,
         caller_roles=principal.roles,
-        caller_issuer_did=caller_issuer_did,
+        caller_issuer_did=scope.issuer_did,
     )
     if anchor_revocation is not None:
         # Digest-only on-chain record; runs after the response and cannot alter it.
@@ -358,17 +357,24 @@ def credential_history(
     request: Request,
     # Read-only audit trail: the issuing authority or a platform operator.
     # Object-level scope is enforced in CredentialRevocationService.get_history.
-    principal: AuthenticatedPrincipal = Depends(
-        require_any_permission(
-            Permission.CREDENTIALS_REVOKE,
-            Permission.ADMIN_OPERATIONS_READ,
-        )
-    ),
+    resolver: IssuerResolver = Depends(get_issuer_resolver),
     service: CredentialRevocationService = Depends(
         get_credential_revocation_service
     ),
 ) -> CredentialStatusHistoryResponse:
-    caller_issuer_did = issuer_did_for_authorization(principal)
+    principal = resolver.principal
+    if not resolver.enforced:
+        if not {Permission.CREDENTIALS_REVOKE, Permission.ADMIN_OPERATIONS_READ} & set(principal.permissions):
+            raise PermissionDeniedError(
+                "The authenticated principal lacks the required permission."
+            )
+        caller_issuer_did = issuer_did_for_authorization(principal)
+    elif Permission.ADMIN_OPERATIONS_READ in principal.permissions:
+        caller_issuer_did = None  # platform operations read; the service checks the admin role
+    else:
+        caller_issuer_did = resolver.resolve(
+            OrgPermission.CREDENTIAL_REVOKE, Permission.CREDENTIALS_REVOKE
+        ).issuer_did
     events = service.get_history(
         credential_id,
         actor_id=principal.id,

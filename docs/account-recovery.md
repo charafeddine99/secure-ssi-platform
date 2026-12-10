@@ -1,5 +1,17 @@
 # Guardian-Based Account Recovery
 
+> **Read this first (WP-29).** This is an M-of-N Guardian *approval quorum* for
+> replacing a platform-held wallet key. It is not threshold key custody: every
+> Shamir share below stays on the server, so Shamir here is an internal
+> authorization mechanism and gives Guardians no key material. Guardians accept
+> an invitation and sign decisions with a key created in their own browser, and
+> the platform cannot sign for them. Recovery starts from a signed-in account;
+> recovery for someone who cannot sign in is not implemented. Audit collections
+> are ordinary MongoDB collections: where this text says "append-only" or
+> "immutable" it describes how the application writes, not a storage guarantee.
+> The revocation ledger is the one exception with database-enforced append-only
+> permissions, and it is tamper-evident, not WORM.
+
 ## Scope and assurance statement
 
 This sprint implements the Recovery Service application boundary for
@@ -406,3 +418,15 @@ The recommended next feature sprint is explainable AI fraud detection as an
 advisory-only service. Separately, production readiness requires Guardian
   independent Guardian-device proof, independently delivered shares, token/MFA controls,
 transactional audit reconciliation, and a reviewed vendor KMS/HSM deployment.
+
+## Face check (optional, WP-33)
+
+A recovery policy may set `faceCheckRequired`. Requests made under it start with `faceCheck.status = PENDING` and an
+extra wait (`RECOVERY_FACE_UNVERIFIED_EXTRA_SECONDS`, default 72 h) on top of the policy time-lock; the request expiry is
+extended by the same amount. `POST /api/v1/recovery/requests/{id}/face-check` accepts a ticket from the biometric
+service (HS256 with `BIOMETRIC_RESULT_SECRET`, audience `secure-ssi-recovery`, bound to the owner and the request,
+`result=MATCH`, single use). A valid ticket removes the extra wait — before quorum or during the time-lock — and
+nothing else: guardian approvals are still required, an invalid ticket changes nothing, and a failed or missing face
+check never rejects, cancels or locks a request. Turning the setting off is a weakening change and follows the delayed
+policy-change rule; omitting the field keeps the current value. When the flag is set, `policyHash` binds
+`faceCheckRequired: true`, so guardians approve knowing the rule. See [biometric-recovery.md](biometric-recovery.md).

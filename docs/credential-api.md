@@ -86,7 +86,8 @@ returns `200` with profile checks:
     "typeValid": true,
     "issuerValid": true,
     "subjectValid": true,
-    "proofValid": true
+    "proofStructureValid": true,
+    "proofValid": null
   },
   "errors": [],
   "cryptographicVerificationPerformed": false
@@ -94,7 +95,10 @@ returns `200` with profile checks:
 ```
 
 Validation checks structure and the pinned local profile only. It does not
-verify the signature and never adds a proof. Profile failures return `200`
+verify the signature and never adds a proof. `proofValid` is therefore always
+`null` here (not evaluated), never `true`; use `POST /api/v1/credentials/verify`
+for the signature. `proofStructureValid` is `null` when the credential has no
+proof, otherwise whether the proof's structure is acceptable. Profile failures return `200`
 with `valid=false` and a domain reason code; malformed envelopes and transport
 errors use `4xx`.
 

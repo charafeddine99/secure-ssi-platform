@@ -29,7 +29,6 @@ from app.domain.oid4vp import (
 from app.domain.dcql import (
     DcqlQuery,
     MalformedDcqlQueryError,
-    UnsupportedDcqlFeatureError,
     DcqlEvaluationResult,
 )
 from app.application.services.dcql_engine import (
@@ -49,9 +48,38 @@ from app.infrastructure.clients.fraud_client import (
 from app.application.services.trust_registry_service import TrustRegistryService
 # WP-08: Verification Policy Integration
 from app.domain.verification_policy import PolicyCheckName, PolicyCheckResult
+from app.domain.vc import (
+    CredentialVerificationResult,
+    VerificationCheckName,
+    VerificationCheckStatus,
+    VerificationReasonCode,
+)
 from app.application.services.verification_policy_service import VerificationPolicyEvaluator
 
 logger = logging.getLogger(__name__)
+
+_STATUS_LIST_VALID_FROM_SKEW = timedelta(seconds=5)
+
+
+def _moment_inside_validity_window(
+    result: CredentialVerificationResult | None, credential: Mapping[str, Any]
+) -> datetime | None:
+    """The window edge to re-check a signature at, when the validity window is the only failed check."""
+    if result is None:
+        return None
+    failed = [c for c in result.checks if c.status is VerificationCheckStatus.FAILED]
+    if len(failed) != 1 or failed[0].name is not VerificationCheckName.VALIDITY_WINDOW:
+        return None
+    field = {VerificationReasonCode.CREDENTIAL_EXPIRED: "validUntil",
+             VerificationReasonCode.CREDENTIAL_NOT_YET_VALID: "validFrom"}.get(failed[0].reason_code)
+    value = credential.get(field) if field else None
+    if not isinstance(value, str):
+        return None
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else None
 
 
 def _read_quarantine_status(
@@ -93,7 +121,9 @@ class Oid4vpService:
         base_verifier_url: str = "http://localhost:8001",
         did_resolver: DidResolver | None = None,
         canonicalizer: CredentialCanonicalizer | None = None,
+        request_signer: Any = None,
     ) -> None:
+        self._request_signer = request_signer
         self._sessions = session_repository
         self._credentials = credential_repository
         self._audits = audit_repository
@@ -126,7 +156,8 @@ class Oid4vpService:
     ) -> VerificationSession:
         now = datetime.now(timezone.utc)
         expires_at = now + timedelta(seconds=ttl_seconds)
-        session_id = f"session_{ObjectId()}"
+        # Unguessable: this value travels in the QR and in the handoff URL.
+        session_id = f"session_{secrets.token_urlsafe(24)}"
         nonce = secrets.token_hex(16)
         response_uri = f"{self._base_verifier_url}/api/v1/oid4vp/response"
 
@@ -205,6 +236,29 @@ class Oid4vpService:
         ):
             raise SessionExpiredError(f"Verification session {session_id} has expired.")
         return session
+
+    def request_object(self, session_id: str, *, wallet_nonce: str | None = None) -> str:
+        """The signed request (JAR) a wallet fetches from ``request_uri``.
+
+        Signed fresh on every fetch with a short lifetime. A request created
+        under another key (for example before a development restart) is gone.
+        """
+        if self._request_signer is None:
+            raise SessionNotFoundError("Signed requests are not enabled.")
+        session = self.get_session(session_id)
+        if session.status != VerificationSessionStatus.PENDING:
+            raise SessionAlreadyConsumedError(f"Verification session {session_id} is closed.")
+        if session.client_id != self._request_signer.client_id:
+            raise SessionExpiredError(f"Verification session {session_id} was signed with a retired key.")
+        return self._request_signer.sign(
+            response_uri=session.response_uri,
+            nonce=session.nonce,
+            state=session.session_id,
+            dcql_query=session.dcql_query,
+            session_expires_at=session.expires_at,
+            now=datetime.now(timezone.utc),
+            wallet_nonce=wallet_nonce,
+        )
 
     def get_session_for_owner(
         self,
@@ -325,6 +379,13 @@ class Oid4vpService:
 
         effective_action = action or decision
         dec_action = ConsentAction(effective_action) if isinstance(effective_action, str) else effective_action
+
+        # TASK 25: the first wallet that answers a request owns it. Another wallet (someone who saw or was sent
+        # the QR) can neither replace that answer nor cancel the request. The same wallet may still change its
+        # mind before presenting. This binds the request to one holder; it does not measure physical proximity.
+        bound = session.consent_decision
+        if bound is not None and bound.holder_did != holder_did:
+            raise SessionAlreadyConsumedError("This request is already being answered by another wallet.")
 
         # Session / Transaction Binding Invariant Check
         if verifier_did and verifier_did != session.verifier_did:
@@ -471,6 +532,9 @@ class Oid4vpService:
             if not raw:
                 continue
             cleaned = raw.strip()
+            if cleaned.startswith("decentralized_identifier:"):
+                # A wallet may bind to the client_id or to the DID inside it.
+                candidates.add(cleaned.removeprefix("decentralized_identifier:"))
             if cleaned:
                 candidates.add(cleaned)
                 candidates.add(cleaned.rstrip("/"))
@@ -764,7 +828,8 @@ class Oid4vpService:
             )
         except Exception:
             return False, "STATUS_LIST_VALID_FROM_INVALID", None
-        if valid_from > verified_at:
+        # A list re-signed during this verification is dated just after verified_at.
+        if valid_from > verified_at + _STATUS_LIST_VALID_FROM_SKEW:
             return False, "STATUS_LIST_NOT_YET_VALID", None
 
         try:
@@ -1309,8 +1374,14 @@ class Oid4vpService:
                     and hasattr(self._verifier._credentials, "_proofs")
                 ):
                     try:
-                        vc_res = self._verifier._credentials._proofs.verify_credential(embedded_vc, verified_at=now)
+                        proofs = self._verifier._credentials._proofs
+                        vc_res = proofs.verify_credential(embedded_vc, verified_at=now)
                         emb_sig_valid = bool(vc_res and vc_res.is_valid)
+                        inside = _moment_inside_validity_window(vc_res, embedded_vc) if not emb_sig_valid else None
+                        if inside is not None:
+                            # Only the validity window failed, and the expiry check reports that. Verify the
+                            # signature at the window's edge so the matrix names the real cause, not "signature".
+                            emb_sig_valid = bool(proofs.verify_credential(embedded_vc, verified_at=inside).is_valid)
                     except Exception:
                         emb_sig_valid = False
                 if not emb_sig_valid:

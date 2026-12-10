@@ -10,6 +10,13 @@ class Role(StrEnum):
     ISSUER = "issuer"
     VERIFIER = "verifier"
     HOLDER = "holder"
+    # P-02 platform duties. ADMIN stays the platform administrator; these two hold one duty each.
+    TRUST_REVIEWER = "trust_reviewer"
+    PLATFORM_AUDITOR = "platform_auditor"
+
+
+#: Platform staff. They run or oversee the platform and are never members of an organization on it.
+PLATFORM_ROLES = frozenset({Role.ADMIN, Role.TRUST_REVIEWER, Role.PLATFORM_AUDITOR})
 
 
 class Permission(StrEnum):
@@ -25,6 +32,8 @@ class Permission(StrEnum):
     WALLETS_CREATE = "wallets:create"
     WALLETS_READ = "wallets:read"
     WALLETS_CREDENTIALS_READ = "wallets:credentials:read"
+    WALLETS_BACKUP = "wallets:backup"
+    WALLETS_RESTORE = "wallets:restore"
     PRESENTATION_CHALLENGES_CREATE = "presentation-challenges:create"
     PRESENTATION_CHALLENGES_READ = "presentation-challenges:read"
     WALLET_KEY_CREATE = "wallet:key:create"
@@ -40,21 +49,72 @@ class Permission(StrEnum):
     ADMIN_OPERATIONS_READ = "admin:operations:read"
     ADMIN_USERS_READ = "admin:users:read"
     ADMIN_USERS_WRITE = "admin:users:write"
+    ADMIN_BACKUP_READ = "admin:backup:read"
+    ADMIN_BACKUP_WRITE = "admin:backup:write"
+    ADMIN_INCIDENTS_WRITE = "admin:incidents:write"
     TRUST_REGISTRY_READ = "trust-registry:read"
     TRUST_REGISTRY_WRITE = "trust-registry:write"
+    # Platform trust review of organizations and their issuer/verifier capabilities.
+    TRUST_REVIEW_DECIDE = "trust-review:decide"
+    # Read-only access to the platform audit trail. Nothing grants a write to audit records.
+    PLATFORM_AUDIT_READ = "platform-audit:read"
 
 
 _ROLE_PERMISSIONS = MappingProxyType(
     {
-        # Only the issuing authority may revoke its credentials (least
-        # privilege); administrators operate the platform, not credential status.
-        Role.ADMIN: frozenset(Permission) - {Permission.CREDENTIALS_REVOKE},
+        # Listed one by one, so a new permission reaches no role by accident.
+        # Administrators run the platform: they do not revoke credentials, hold
+        # wallets or present credentials.
+        Role.ADMIN: frozenset(
+            {
+                Permission.AUTH_SELF_READ,
+                Permission.ADMIN_KEY_RECONCILE,
+                Permission.ADMIN_OPERATIONS_READ,
+                Permission.ADMIN_USERS_READ,
+                Permission.ADMIN_USERS_WRITE,
+                Permission.ADMIN_BACKUP_READ,
+                Permission.ADMIN_BACKUP_WRITE,
+                Permission.ADMIN_INCIDENTS_WRITE,
+                Permission.TRUST_REGISTRY_READ,
+                Permission.TRUST_REGISTRY_WRITE,
+                Permission.TRUST_REVIEW_DECIDE,
+                Permission.PLATFORM_AUDIT_READ,
+                Permission.CREDENTIALS_VALIDATE,
+                Permission.CREDENTIALS_VERIFY,
+                Permission.PRESENTATIONS_READ,
+                Permission.PRESENTATIONS_RECONCILE,
+                Permission.WALLET_KEY_READ,
+                Permission.WALLET_KEY_COMPROMISE,
+                Permission.WALLET_KEY_DESTROY,
+                Permission.WALLET_KEY_RECONCILE,
+            }
+        ),
+        # Reviews organization applications and capability requests; never for an organization it belongs
+        # to or applied for (OrganizationService._not_involved). No user, backup or key administration.
+        Role.TRUST_REVIEWER: frozenset(
+            {
+                Permission.AUTH_SELF_READ,
+                Permission.TRUST_REVIEW_DECIDE,
+                Permission.TRUST_REGISTRY_READ,
+            }
+        ),
+        # Reads the audit trail and the trust registry; changes nothing.
+        Role.PLATFORM_AUDITOR: frozenset(
+            {
+                Permission.AUTH_SELF_READ,
+                Permission.PLATFORM_AUDIT_READ,
+                Permission.TRUST_REGISTRY_READ,
+            }
+        ),
         Role.ISSUER: frozenset(
-            permission
-            for permission in Permission
-            if not permission.value.startswith(
-                ("wallet:key:", "admin:", "trust-registry:write")
-            )
+            {
+                Permission.AUTH_SELF_READ,
+                Permission.CREDENTIALS_SIGN,
+                Permission.CREDENTIALS_VALIDATE,
+                Permission.CREDENTIALS_VERIFY,
+                Permission.CREDENTIALS_REVOKE,
+                Permission.TRUST_REGISTRY_READ,
+            }
         ),
         Role.VERIFIER: frozenset(
             {
@@ -75,6 +135,8 @@ _ROLE_PERMISSIONS = MappingProxyType(
                 Permission.WALLETS_CREATE,
                 Permission.WALLETS_READ,
                 Permission.WALLETS_CREDENTIALS_READ,
+                Permission.WALLETS_BACKUP,
+                Permission.WALLETS_RESTORE,
                 Permission.PRESENTATION_CHALLENGES_READ,
                 Permission.WALLET_KEY_CREATE,
                 Permission.WALLET_KEY_READ,

@@ -16,19 +16,16 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Mapping
 
 from eth_account import Account
 from web3 import Web3
-from web3.exceptions import Web3Exception
 
 from app.config.blockchain_settings import BlockchainSettings, load_blockchain_settings
 from app.domain.blockchain_anchor import (
     AnchorEventType,
     BlockchainAnchorRecord,
-    BlockchainAnchorStatus,
 )
 from app.infrastructure.blockchain.canonical import (
     compute_deterministic_hash,

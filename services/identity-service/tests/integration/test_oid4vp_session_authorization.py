@@ -143,9 +143,30 @@ def test_holder_gets_only_authenticated_protocol_request_context() -> None:
         assert "verificationResult" not in payload
         assert "disclosedClaims" not in payload
         assert "rejectionReason" not in payload
+        # A personal (legacy) verifier account is not in the trust registry; the wallet warns.
+        assert payload["verifierTrust"]["status"] == "NOT_REGISTERED"
 
         wrong_role = client.get(path, headers=verifier_headers)
         assert wrong_role.status_code == 403
+
+
+def test_a_registry_outage_is_reported_as_unknown_never_as_registered() -> None:
+    from app.api.v1.organizations import get_organization_service
+
+    broken = Mock()
+    broken.verifier_profile.side_effect = RuntimeError("registry down")
+    with TestClient(app) as client:
+        verifier_headers = _headers(client, "verifier")
+        holder_headers = _headers(client, "holder")
+        session_id = _new_session(client, verifier_headers)
+        app.dependency_overrides[get_organization_service] = lambda: broken
+        try:
+            response = client.get(f"/api/v1/oid4vp/requests/{session_id}/holder-request", headers=holder_headers)
+        finally:
+            app.dependency_overrides.pop(get_organization_service, None)
+        assert response.status_code == 200
+        assert response.json()["verifierTrust"] == {"status": "UNKNOWN", "name": None, "officialDomain": None,
+                                                    "organizationId": None}
 
 
 def test_holder_dcql_evaluation_requires_holder_authentication() -> None:

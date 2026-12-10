@@ -1,5 +1,6 @@
+import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from app.application.ports.access_token_service import AccessTokenService
@@ -39,6 +40,7 @@ class AuthenticationService:
         jti_generator: JtiGenerator,
         revocation_store: TokenRevocationStore | None = None,
         enabled: bool = True,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.user_provider = user_provider
         self.password_hasher = password_hasher
@@ -51,6 +53,7 @@ class AuthenticationService:
             else get_token_revocation_store()
         )
         self.enabled = enabled
+        self._sleep = sleep
 
     def authenticate(
         self,
@@ -76,11 +79,20 @@ class AuthenticationService:
             record.user,
             authentication_source=self.user_provider.authentication_source,
         )
+        jwt_id = self.jti_generator()
         issued_at = self.clock()
+        if self._caught_by_subject_revocation(jwt_id, principal.id, issued_at):
+            # A subject revocation is a not-before time in the whole seconds tokens carry, so a token issued
+            # in the same second as the revocation (sign-in right after a password change or a completed
+            # recovery) would be revoked at birth. Wait for the next second instead of loosening the rule.
+            self._sleep(1.0 - issued_at.microsecond / 1_000_000 + 0.001)
+            issued_at = self.clock()
+            if self._caught_by_subject_revocation(jwt_id, principal.id, issued_at):
+                raise AccessTokenRevokedError("Sessions for this account were just ended. Sign in again.")
         token = self.access_token_service.issue_access_token(
             principal,
             issued_at=issued_at,
-            jwt_id=self.jti_generator(),
+            jwt_id=jwt_id,
         )
         return AuthenticationSession(
             access_token=token,
@@ -98,7 +110,7 @@ class AuthenticationService:
             checked_at=self.clock(),
         )
         if self.revocation_store is not None and self.revocation_store.is_revoked(
-            claims.jwt_id, claims.subject
+            claims.jwt_id, claims.subject, claims.issued_at
         ):
             raise AccessTokenRevokedError("Access token has been revoked.")
 
@@ -111,9 +123,23 @@ class AuthenticationService:
             raise InvalidAccessTokenError(
                 "Token roles do not match the current local user."
             )
-        return AuthenticatedPrincipal.from_user(
-            record.user,
-            authentication_source=self.user_provider.authentication_source,
+        return replace(
+            AuthenticatedPrincipal.from_user(
+                record.user,
+                authentication_source=self.user_provider.authentication_source,
+            ),
+            session_id=claims.jwt_id,
+        )
+
+    def is_session_active(
+        self,
+        *,
+        user_id: str,
+        session_id: str,
+        issued_at: datetime,
+    ) -> bool:
+        return self.revocation_store is None or not (
+            self.revocation_store.is_revoked(session_id, user_id, issued_at)
         )
 
     def revoke_token(self, token: str, reason: str = "logout") -> None:
@@ -128,6 +154,11 @@ class AuthenticationService:
             jti=claims.jwt_id,
             expires_at=claims.expires_at,
             reason=reason,
+        )
+
+    def _caught_by_subject_revocation(self, jwt_id: str, subject: str, issued_at: datetime) -> bool:
+        return self.revocation_store is not None and self.revocation_store.is_revoked(
+            jwt_id, subject, issued_at.replace(microsecond=0)
         )
 
     def revoke_subject(self, subject: str, reason: str = "security_quarantine") -> None:

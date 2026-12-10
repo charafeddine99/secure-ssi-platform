@@ -10,7 +10,6 @@ from fastapi.responses import JSONResponse
 
 from app.api.v1.dependencies import (
     _provider_aware_holder_signer,
-    get_current_principal,
     get_authentication_service,
     get_authorization_service,
     get_holder_wallet_service,
@@ -46,7 +45,8 @@ from app.schemas.oid4_api import (
     HolderProofRequest,
     HolderProofResponse,
 )
-from app.api.v1.issuer_scope import issuer_did_for_authorization, require_issuer_did
+from app.api.v1.org_scope import IssuerResolver, IssuerScope, get_issuer_resolver, issuer_scope
+from app.domain.organization import OrganizationError, OrgPermission
 
 router = APIRouter(prefix="/oid4vci", tags=["oid4vci"])
 
@@ -71,8 +71,8 @@ def get_issuer_metadata(
 def create_credential_offer(
     payload: CreateOfferRequest,
     request: Request,
-    principal: AuthenticatedPrincipal = Depends(
-        require_permission(Permission.CREDENTIALS_SIGN)
+    scope: IssuerScope = Depends(
+        issuer_scope(OrgPermission.CREDENTIAL_ISSUE, Permission.CREDENTIALS_SIGN)
     ),
     service: Oid4vciService = Depends(get_oid4vci_service),
 ) -> CredentialOfferResponse:
@@ -80,7 +80,7 @@ def create_credential_offer(
     if payload.recipient_did and "recipient_did" not in subj_data and "holder_did" not in subj_data:
         subj_data["recipient_did"] = payload.recipient_did
 
-    issuer_did = require_issuer_did(principal)
+    issuer_did = scope.issuer_did
     if not service.supports_issuer(issuer_did):
         raise PermissionDeniedError(
             "This issuer has no configured credential signing key."
@@ -103,7 +103,7 @@ def create_credential_offer(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=str(error),
         ) from error
-    base_url = str(request.base_url).rstrip("/")
+    base_url = service.credential_issuer  # configured identifier, never the Host header
     deep_link = offer.to_deep_link_uri(base_url)
     return CredentialOfferResponse(
         offer_id=offer.offer_id,
@@ -125,17 +125,20 @@ def create_credential_offer(
 )
 def list_credential_offers(
     request: Request,
-    principal: AuthenticatedPrincipal = Depends(get_current_principal),
+    resolver: IssuerResolver = Depends(get_issuer_resolver),
     service: Oid4vciService = Depends(get_oid4vci_service),
 ) -> list[CredentialOfferResponse]:
-    base_url = str(request.base_url).rstrip("/")
-    is_issuer = any(
+    principal = resolver.principal
+    base_url = service.credential_issuer  # configured identifier, never the Host header
+    is_issuer = resolver.enforced or any(
         (r.value if hasattr(r, "value") else str(r)).lower() in {"issuer", "admin"}
         for r in principal.roles
     )
 
     if is_issuer and request.query_params.get("as_issuer") == "true":
-        issuer_did = require_issuer_did(principal)
+        issuer_did = resolver.resolve(
+            OrgPermission.CREDENTIAL_ISSUE, Permission.CREDENTIALS_SIGN
+        ).issuer_did
         offers = service.list_offers_by_issuer(issuer_did=issuer_did)
     else:
         offers = service.list_pending_offers(
@@ -174,12 +177,16 @@ def list_credential_offers(
 def get_credential_offer(
     offer_id: str,
     request: Request,
-    principal: AuthenticatedPrincipal = Depends(get_current_principal),
+    resolver: IssuerResolver = Depends(get_issuer_resolver),
     service: Oid4vciService = Depends(get_oid4vci_service),
 ) -> CredentialOfferResponse:
+    principal = resolver.principal
+    # The issuing authority sees its offers; anyone else only offers addressed to them (else 404).
     try:
-        issuer_did = issuer_did_for_authorization(principal)
-    except PermissionDeniedError:
+        issuer_did = resolver.resolve(
+            OrgPermission.CREDENTIAL_ISSUE, Permission.CREDENTIALS_SIGN
+        ).issuer_did
+    except (PermissionDeniedError, OrganizationError):
         issuer_did = None
     try:
         offer = service.get_offer_for_principal(
@@ -191,7 +198,7 @@ def get_credential_offer(
     except OfferNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
     
-    base_url = str(request.base_url).rstrip("/")
+    base_url = service.credential_issuer  # configured identifier, never the Host header
     deep_link = offer.to_deep_link_uri(base_url)
     return CredentialOfferResponse(
         offer_id=offer.offer_id,
@@ -458,7 +465,16 @@ async def request_credential(
         cred_config_id = body.get("credential_configuration_id") or body.get("credentialConfigurationId") or body.get("format")
         proof = body.get("proof")
         wallet_id = body.get("wallet_id") or body.get("walletId") or "wallet_holder_default"
-        owner_user_id = body.get("owner_user_id") or body.get("ownerUserId")
+        # SEC-01: an access-token holder must not choose the credential's owner; the owner
+        # follows the wallet bound to the verified holder DID. Refuse the attempt openly.
+        if "owner_user_id" in body or "ownerUserId" in body:
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={
+                    "error": "invalid_request",
+                    "error_description": "The credential owner cannot be set in the request; it follows the holder's wallet.",
+                },
+            )
 
         try:
             persisted, fresh_nonce, nonce_expires_in = service.issue_credential_with_token(
@@ -466,7 +482,6 @@ async def request_credential(
                 credential_configuration_id=cred_config_id,
                 proof=proof,
                 wallet_id=wallet_id,
-                owner_user_id=owner_user_id,
             )
             return JSONResponse(
                 status_code=status.HTTP_200_OK,

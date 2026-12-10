@@ -13,6 +13,7 @@ export interface PolicyForm {
   maximumAttempts: string;
   cooldownHours: string;
   allowCancellation: boolean;
+  faceCheckRequired: boolean;
 }
 
 export function toForm(policy: RecoveryPolicy | null): PolicyForm {
@@ -25,6 +26,7 @@ export function toForm(policy: RecoveryPolicy | null): PolicyForm {
     maximumAttempts: String(policy?.maximumAttempts ?? 3),
     cooldownHours: String((policy?.cooldownSeconds ?? 24 * HOUR) / HOUR),
     allowCancellation: policy?.allowCancellation ?? true,
+    faceCheckRequired: policy?.faceCheckRequired ?? false,
   };
 }
 
@@ -43,7 +45,7 @@ export function validatePolicyForm(form: PolicyForm, walletId: string): { policy
     }
     return value;
   };
-  const minimumApprovals = int("minimumApprovals", 1, 32);
+  const minimumApprovals = int("minimumApprovals", 2, 32);
   const maximumGuardians = int("maximumGuardians", 1, 32);
   if (!errors.minimumApprovals && !errors.maximumGuardians && minimumApprovals > maximumGuardians) {
     errors.minimumApprovals = "Required approvals cannot exceed the number of guardians allowed.";
@@ -61,6 +63,7 @@ export function validatePolicyForm(form: PolicyForm, walletId: string): { policy
     policy: {
       walletId, minimumApprovals, maximumGuardians, approvalWindowSeconds, timeLockSeconds,
       recoveryExpirationSeconds, maximumAttempts, cooldownSeconds, allowCancellation: form.allowCancellation,
+      faceCheckRequired: form.faceCheckRequired,
     },
     errors,
   };

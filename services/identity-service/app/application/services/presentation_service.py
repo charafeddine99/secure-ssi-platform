@@ -636,7 +636,9 @@ class VerifierPresentationService:
         actor_id: str,
         correlation_id: str,
         expected_audience: str | None = None,
+        challenge_owner: str | None = None,
     ) -> PresentationValidationResult:
+        # challenge_owner: who issued the challenge (a person, or their organization); defaults to the actor.
         presentation_id = document.get("id")
         if not isinstance(presentation_id, str):
             raise PresentationNotFoundError(
@@ -655,7 +657,7 @@ class VerifierPresentationService:
             challenge_record = (
                 self._challenges.require_for_verification(
                     persisted.challenge_id,
-                    issued_by=actor_id,
+                    issued_by=challenge_owner or actor_id,
                     holder_did=persisted.holder_did,
                 )
             )

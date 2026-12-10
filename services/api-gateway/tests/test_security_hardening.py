@@ -28,6 +28,8 @@ def test_defensive_security_headers():
     assert headers.get("Referrer-Policy") == "strict-origin-when-cross-origin"
     assert "camera=()" in headers.get("Permissions-Policy", "")
     assert "default-src 'self'" in headers.get("Content-Security-Policy", "")
+    assert headers.get("Cross-Origin-Resource-Policy") == "same-origin"
+    assert headers.get("Cross-Origin-Opener-Policy") == "same-origin"
     assert "Strict-Transport-Security" not in headers
 
 
@@ -81,7 +83,7 @@ def test_rate_limit_exceeded_returns_429():
     test_client = TestClient(limiter_app)
 
     for _ in range(2):
-        r = test_client.get("/api/v1/fraud/stats")
+        test_client.get("/api/v1/fraud/stats")
 
     # 3rd request fails
     r_exceeded = test_client.get("/api/v1/fraud/stats")

@@ -24,7 +24,10 @@ class CredentialProfileChecks:
     type_valid: bool
     issuer_valid: bool
     subject_valid: bool
-    proof_valid: bool
+    # SEC-07: profile validation never evaluates the signature. proof_structure_valid is None when
+    # there is no proof, otherwise whether its structure is acceptable. Use /verify for the signature.
+    proof_structure_valid: bool | None
+    proof_valid: None = None
 
 
 @dataclass(frozen=True)
@@ -59,7 +62,7 @@ class CredentialApiService:
                 raise
             return CredentialProfileValidationResult(
                 valid=False,
-                checks=self._failed_profile_checks(error.code),
+                checks=self._failed_profile_checks(error.code, has_proof="proof" in credential),
                 reason_codes=(error.code,),
             )
 
@@ -72,7 +75,7 @@ class CredentialApiService:
                 type_valid=True,
                 issuer_valid=True,
                 subject_valid=True,
-                proof_valid=True,
+                proof_structure_valid=True if "proof" in credential else None,
             ),
             reason_codes=(),
         )
@@ -105,6 +108,8 @@ class CredentialApiService:
     @staticmethod
     def _failed_profile_checks(
         code: VerificationReasonCode,
+        *,
+        has_proof: bool,
     ) -> CredentialProfileChecks:
         context_valid = code is not VerificationReasonCode.UNSUPPORTED_CONTEXT
         type_valid = code is not VerificationReasonCode.UNSUPPORTED_TYPE
@@ -116,7 +121,7 @@ class CredentialApiService:
             VerificationReasonCode.INVALID_IDENTIFIER,
             VerificationReasonCode.UNSUPPORTED_CLAIM,
         }
-        proof_valid = code not in {
+        proof_structure_failed = code in {
             VerificationReasonCode.MISSING_PROOF,
             VerificationReasonCode.UNSUPPORTED_PROOF_TYPE,
             VerificationReasonCode.UNSUPPORTED_CRYPTOSUITE,
@@ -132,5 +137,6 @@ class CredentialApiService:
             type_valid=type_valid,
             issuer_valid=issuer_valid,
             subject_valid=subject_valid,
-            proof_valid=proof_valid,
+            # Another check failed first: the proof structure may not have been looked at, so null.
+            proof_structure_valid=False if proof_structure_failed and has_proof else None,
         )

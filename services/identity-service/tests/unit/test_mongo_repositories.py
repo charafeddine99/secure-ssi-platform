@@ -453,10 +453,13 @@ def test_index_manager_creates_stable_named_indexes() -> None:
         "ix_credentials_wallet_owner_created_at",
     }
     assert audit_names == {
+        "uq_audit_events_chain_seq",
         "ix_audit_events_created_at",
         "ix_audit_events_type_created_at",
         "ix_audit_events_actor_created_at",
         "ix_audit_events_subject_created_at",
+        "ix_audit_events_organization_created_at",
+        "ix_audit_events_session_created",
     }
     assert {
         index.document["name"]
@@ -511,6 +514,7 @@ def test_index_manager_creates_stable_named_indexes() -> None:
         "ix_presentation_challenges_expires_at",
         "ix_presentation_challenges_status_expires",
         "ix_presentation_challenges_issuer_created_at",
+        "ttl_presentation_challenges_unused",
     }
     assert next(
         index

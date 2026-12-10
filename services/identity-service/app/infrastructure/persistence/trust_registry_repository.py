@@ -2,8 +2,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from typing import Any
-from bson import ObjectId
-from pymongo import ASCENDING, DESCENDING
+from pymongo import DESCENDING
 from pymongo.collection import Collection
 from pymongo.errors import DuplicateKeyError, PyMongoError
 

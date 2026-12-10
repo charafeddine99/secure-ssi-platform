@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta
 from typing import Any
 
 from app.domain.holder_wallet import HolderWallet, WalletStatus
@@ -54,6 +55,17 @@ class HolderWalletDocumentMapper:
             ) from error
 
 
+# A challenge that was never used is removed by the TTL index on purgeAfter one day after it
+# expires. A consumed challenge stays: verifying a stored presentation later needs it as evidence.
+UNUSED_CHALLENGE_RETENTION = timedelta(days=1)
+
+
+def challenge_purge_after(challenge: PresentationChallenge) -> datetime | None:
+    if challenge.status is ChallengeStatus.CONSUMED:
+        return None
+    return challenge.expires_at + UNUSED_CHALLENGE_RETENTION
+
+
 class PresentationChallengeDocumentMapper:
     @staticmethod
     def to_document(
@@ -72,6 +84,7 @@ class PresentationChallengeDocumentMapper:
             "consumedAt": challenge.consumed_at,
             "status": challenge.status.value,
             "version": challenge.version,
+            "purgeAfter": challenge_purge_after(challenge),
         }
 
     @staticmethod

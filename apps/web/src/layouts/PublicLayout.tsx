@@ -41,8 +41,13 @@ export const PublicLayout: React.FC = () => {
               <IconPalette size={20} aria-hidden="true" />
             </button>
             {user
-              ? <NavLink to={roleHomePath(user.role)} className="btn btn-primary">Open workspace</NavLink>
-              : <NavLink to="/login" className="btn btn-primary">Sign in</NavLink>}
+              ? <NavLink to={roleHomePath(user.role, user.permissions)} className="btn btn-primary">Open workspace</NavLink>
+              : (
+                <>
+                  <NavLink to="/login" className="btn">Sign in</NavLink>
+                  <NavLink to="/register" className="btn btn-primary">Sign up</NavLink>
+                </>
+              )}
           </div>
           <div className={["collapse navbar-collapse", open ? "show" : ""].filter(Boolean).join(" ")} id="public-menu">
             <nav aria-label="Public">

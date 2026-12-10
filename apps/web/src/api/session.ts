@@ -1,4 +1,5 @@
 import { apiRequest, isApiError } from "../lib/http.ts";
+import { EMAIL_NOT_VERIFIED, EmailNotVerifiedError } from "./emailVerification.ts";
 
 export type AppRole = "HOLDER" | "ISSUER" | "VERIFIER" | "ADMIN";
 
@@ -15,6 +16,8 @@ export const IDENTITY_PERMISSIONS = [
   "wallets:create",
   "wallets:read",
   "wallets:credentials:read",
+  "wallets:backup",
+  "wallets:restore",
   "presentation-challenges:create",
   "presentation-challenges:read",
   "wallet:key:create",
@@ -30,8 +33,13 @@ export const IDENTITY_PERMISSIONS = [
   "admin:operations:read",
   "admin:users:read",
   "admin:users:write",
+  "admin:backup:read",
+  "admin:backup:write",
+  "admin:incidents:write",
   "trust-registry:read",
   "trust-registry:write",
+  "trust-review:decide",
+  "platform-audit:read",
 ] as const;
 
 export type IdentityPermission = typeof IDENTITY_PERMISSIONS[number];
@@ -50,6 +58,9 @@ const ROLE_NAMES: Record<string, AppRole> = {
   issuer: "ISSUER",
   verifier: "VERIFIER",
   holder: "HOLDER",
+  // P-02: one platform duty each. They use the platform workspace; pages are filtered by permission.
+  trust_reviewer: "ADMIN",
+  platform_auditor: "ADMIN",
 };
 
 function text(value: unknown): string | null {
@@ -125,6 +136,7 @@ export async function authenticateBackend(username: string, password: string): P
     });
   } catch (error) {
     if (isApiError(error) && error.status === 401) return null;
+    if (isApiError(error) && error.status === 403 && error.code === EMAIL_NOT_VERIFIED) throw new EmailNotVerifiedError();
     if (isApiError(error) && error.status !== null) {
       throw new Error(`Identity Service rejected the sign-in request (HTTP ${error.status}).`);
     }

@@ -53,6 +53,30 @@ jobs:
           cd services/identity-service
           PYTHONPATH=. python -m pytest -q
 
+  test-biometric-service:
+    name: Test Biometric Service (face check for recovery)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: python -m pip install -r services/biometric-service/requirements.txt
+
+      - name: Fetch pinned models (SHA-256 checked)
+        run: python services/biometric-service/scripts/fetch_models.py /tmp/biometric-models
+
+      - name: Run tests and lint
+        run: |
+          cd services/biometric-service
+          sudo mkdir -p /app && sudo ln -s /tmp/biometric-models /app/models
+          PYTHONPATH=. python -m pytest -q
+          python -m ruff check app tests scripts
+
   test-smart-contracts:
     name: Test Blockchain & Smart Contracts
     runs-on: ubuntu-latest

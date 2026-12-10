@@ -2,13 +2,15 @@ import React from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   IconBuildingBank, IconChecklist, IconClock, IconCpu, IconDatabase, IconFileText, IconHistory, IconHome, IconInbox,
-  IconLogout, IconPalette, IconPlus, IconRotate, IconSearch, IconShieldLock, IconUsers, IconWallet,
+  IconArchive, IconLifebuoy, IconLogout, IconPalette, IconPlus, IconRotate, IconSearch, IconShieldLock, IconUsers, IconWallet,
 } from "@tabler/icons-react";
 import { BrandMark } from "../components/ssi/BrandMark.tsx";
 import { LoadingState } from "../components/ui/States.tsx";
 import { CommandPalette, type Command } from "../components/ui/CommandPalette.tsx";
 import { roleLabel, useAuth } from "../context/AuthContext.ts";
-import { NAVIGATION, type NavItem } from "../routes/navigation.ts";
+import { NAVIGATION, ORGANIZATION_NAVIGATION, type NavItem } from "../routes/navigation.ts";
+import { useOrganizationWorkspace } from "../context/OrganizationWorkspaceContext.ts";
+import type { WorkspaceKind } from "../lib/organizationWorkspace.ts";
 import { areaForPath, useAppearance, useArtArea } from "../theme/appearance.ts";
 import { ModeToggle } from "../theme/ModeToggle.tsx";
 
@@ -30,6 +32,8 @@ const ICONS: Record<NavItem["icon"], React.ReactNode> = {
   database: <IconDatabase {...ICON_PROPS} />,
   cpu: <IconCpu {...ICON_PROPS} />,
   landmark: <IconBuildingBank {...ICON_PROPS} />,
+  archive: <IconArchive {...ICON_PROPS} />,
+  lifebuoy: <IconLifebuoy {...ICON_PROPS} />,
 };
 
 function initials(name: string): string {
@@ -84,10 +88,10 @@ const UserMenu: React.FC<{ compact?: boolean; placement?: "down" | "up" }> = ({ 
         aria-controls={menuId}
         onClick={() => setOpen((value) => !value)}
       >
-        <span className="avatar avatar-sm bg-primary-lt" aria-hidden="true">{initials(user.displayName)}</span>
+        <span className="avatar avatar-sm app-user-avatar" aria-hidden="true">{initials(user.displayName)}</span>
         <span className={compact ? "visually-hidden" : "d-block ps-2 text-start min-w-0"}>
           <span className="d-block text-truncate">{user.displayName}</span>
-          <span className="d-block mt-1 small text-secondary">{roleLabel(user.role)}</span>
+          <span className="d-block mt-1 small text-secondary">{roleLabel(user.role, user.roles)}</span>
         </span>
         <span className="visually-hidden">Account menu</span>
       </button>
@@ -101,7 +105,7 @@ const UserMenu: React.FC<{ compact?: boolean; placement?: "down" | "up" }> = ({ 
       >
         <div className="dropdown-item-text">
           <div className="fw-medium text-body">{user.displayName}</div>
-          <div className="small text-secondary text-break">{roleLabel(user.role)} · {user.username}</div>
+          <div className="small text-secondary text-break">{roleLabel(user.role, user.roles)} · {user.username}</div>
         </div>
         <div className="dropdown-divider" />
         <button type="button" className="dropdown-item" onClick={onSignOut} disabled={signingOut}>
@@ -113,6 +117,53 @@ const UserMenu: React.FC<{ compact?: boolean; placement?: "down" | "up" }> = ({ 
   );
 };
 
+const KIND_LABEL: Record<WorkspaceKind, string> = { issuer: "Issuing for", verifier: "Verifying for" };
+
+/**
+ * Issuer and verifier screens for the organizations this person acts for. Display only: the identity service
+ * authorizes every call again from the membership, role and capability.
+ */
+const OrganizationSections: React.FC<{ skip: WorkspaceKind[] }> = ({ skip }) => {
+  const workspace = useOrganizationWorkspace();
+  return (
+    <>
+      {(["issuer", "verifier"] as const).filter((kind) => !skip.includes(kind)).map((kind) => {
+        const current = workspace.current[kind];
+        if (!current) return null;
+        const choices = workspace.grants.filter((g) => (kind === "issuer" ? g.issue || g.revoke : g.verify));
+        const items = ORGANIZATION_NAVIGATION[kind].filter((item) => current[item.grant]);
+        const labelId = `org-${kind}-label`;
+        return (
+          <nav key={kind} className="w-100" aria-labelledby={labelId}>
+            <div id={labelId} className="ssi-sidebar-label text-uppercase small fw-medium px-3 pt-3 pb-1">{KIND_LABEL[kind]}</div>
+            {choices.length > 1 ? (
+              <div className="px-3 pb-2">
+                <label className="visually-hidden" htmlFor={`org-${kind}-select`}>{KIND_LABEL[kind]} organization</label>
+                <select id={`org-${kind}-select`} className="form-select form-select-sm" value={current.organizationId}
+                  onChange={(event) => workspace.choose(kind, event.target.value)}>
+                  {choices.map((g) => <option key={g.organizationId} value={g.organizationId}>{g.legalName}</option>)}
+                </select>
+              </div>
+            ) : (
+              <div className="px-3 pb-2 small text-secondary text-truncate" title={current.legalName}>{current.legalName}</div>
+            )}
+            <ul className="navbar-nav">
+              {items.map((item) => (
+                <li key={item.to} className="nav-item">
+                  <NavLink to={item.to} end={item.end} className="nav-link">
+                    <span className="nav-link-icon d-md-none d-lg-inline-block">{ICONS[item.icon]}</span>
+                    <span className="nav-link-title">{item.label}</span>
+                  </NavLink>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        );
+      })}
+    </>
+  );
+};
+
 /** Tabler vertical layout (navbar-vertical + page-wrapper) for every authenticated role. */
 export const AppShell: React.FC = () => {
   const { user } = useAuth();
@@ -121,6 +172,7 @@ export const AppShell: React.FC = () => {
   const [open, setOpen] = React.useState(false);
   const [paletteOpen, setPaletteOpen] = React.useState(false);
   const { logout } = useAuth();
+  const workspace = useOrganizationWorkspace();
   const navigate = useNavigate();
   useArtArea(areaForPath(location.pathname));
 
@@ -147,8 +199,14 @@ export const AppShell: React.FC = () => {
 
   if (!user) return null;
   const items = NAVIGATION[user.role].filter((item) => !item.permission || user.permissions.includes(item.permission));
+  // Accounts with the legacy issuer or verifier role already have those screens in their own workspace.
+  const skip: WorkspaceKind[] = [...(user.role === "ISSUER" ? ["issuer" as const] : []), ...(user.role === "VERIFIER" ? ["verifier" as const] : [])];
+  const organizationItems = (["issuer", "verifier"] as const)
+    .filter((kind) => !skip.includes(kind) && workspace.current[kind])
+    .flatMap((kind) => ORGANIZATION_NAVIGATION[kind].filter((item) => workspace.current[kind]?.[item.grant]));
   const commands: Command[] = [
     ...items.map((item) => ({ id: `nav-${item.to}`, label: item.label, group: "Go to", icon: ICONS[item.icon], to: item.to })),
+    ...organizationItems.map((item) => ({ id: `org-${item.to}`, label: item.label, group: "Organization", icon: ICONS[item.icon], to: item.to })),
     { id: "appearance", label: "Change appearance", group: "Actions", icon: <IconPalette size={18} aria-hidden="true" />, run: () => setPanelOpen(true), keywords: "theme dark light colour background" },
     {
       id: "sign-out",
@@ -189,8 +247,8 @@ export const AppShell: React.FC = () => {
             <UserMenu compact />
           </div>
           <div className={["collapse navbar-collapse flex-column align-items-stretch", open ? "show" : ""].filter(Boolean).join(" ")} id="sidebar-menu">
-            <nav className="w-100" aria-label={`${roleLabel(user.role)} workspace`}>
-              <div className="ssi-sidebar-label text-uppercase small fw-medium px-3 pt-lg-4 pb-2">{roleLabel(user.role)} workspace</div>
+            <nav className="w-100" aria-label={`${roleLabel(user.role, user.roles)} workspace`}>
+              <div className="ssi-sidebar-label text-uppercase small fw-medium px-3 pt-lg-4 pb-2">{roleLabel(user.role, user.roles)} workspace</div>
               <ul className="navbar-nav">
                 {items.map((item) => (
                   <li key={item.to} className="nav-item">
@@ -202,6 +260,7 @@ export const AppShell: React.FC = () => {
                 ))}
               </ul>
             </nav>
+            <OrganizationSections skip={skip} />
             <div className="ssi-sidebar-user navbar-nav mt-auto pt-2 pb-lg-3 d-none d-lg-flex">
               <button type="button" className="nav-link bg-transparent border-0 w-100 px-3 py-2" onClick={() => setPanelOpen(true)}>
                 <span className="nav-link-icon"><IconPalette size={20} stroke={1.75} aria-hidden="true" /></span>
@@ -221,7 +280,7 @@ export const AppShell: React.FC = () => {
               <kbd className="ssi-kbd">Ctrl</kbd><kbd className="ssi-kbd">K</kbd>
             </button>
             <div className="ms-auto d-flex align-items-center gap-2">
-              <span className="ssi-role-pill"><span className="ssi-pulse" aria-hidden="true" />{roleLabel(user.role)} workspace</span>
+              <span className="ssi-role-pill"><span className="ssi-pulse" aria-hidden="true" />{roleLabel(user.role, user.roles)} workspace</span>
               <ModeToggle className="btn-ghost-secondary" />
               <button type="button" className="btn btn-ghost-secondary btn-icon" aria-label="Appearance" onClick={() => setPanelOpen(true)}>
                 <IconPalette size={20} aria-hidden="true" />

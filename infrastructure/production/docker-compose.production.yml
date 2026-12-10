@@ -1,0 +1,64 @@
+# Production overlay for the root docker-compose.yml. Prepared, not deployed.
+#
+#   docker compose --env-file <secret-store export> -f docker-compose.yml \
+#     -f infrastructure/production/docker-compose.production.yml config --format json > compose.json
+#
+# Check the result with the production preflight (identity-service: python -m app.tools.production_preflight
+# --env-file ... --compose-json compose.json) before anything is started. It only changes container settings:
+# internal services publish no host port, every container gets a memory limit, the web container gets a health
+# check, and compose refuses to render while a database or Redis password is unset (no docker-compose default
+# password reaches production). TLS termination, MongoDB TLS, image digests and secrets come from the owner (see README.md).
+
+services:
+  web:
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits: { memory: 256M }
+
+  api-gateway:
+    deploy:
+      resources:
+        limits: { memory: 512M }
+
+  identity-service:
+    ports: !reset []
+    deploy:
+      resources:
+        limits: { memory: 1G }
+
+  fraud-service:
+    ports: !reset []
+    deploy:
+      resources:
+        limits: { memory: 512M }
+
+  recovery-service:
+    ports: !reset []
+    deploy:
+      resources:
+        limits: { memory: 512M }
+
+  mongodb:
+    ports: !reset []
+    # TASK 8: no docker-compose default password in production; config fails while one is unset.
+    environment:
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:?set MONGO_INITDB_ROOT_PASSWORD from the secret store}
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:?set MONGO_APP_PASSWORD from the secret store}
+      MONGO_RECOVERY_PASSWORD: ${MONGO_RECOVERY_PASSWORD:?set MONGO_RECOVERY_PASSWORD from the secret store}
+      MONGO_INTEL_PASSWORD: ${MONGO_INTEL_PASSWORD:?set MONGO_INTEL_PASSWORD from the secret store}
+    deploy:
+      resources:
+        limits: { memory: 2G }
+
+  redis:
+    ports: !reset []
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD from the secret store}
+    deploy:
+      resources:
+        limits: { memory: 256M }

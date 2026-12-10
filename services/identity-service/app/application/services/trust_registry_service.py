@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
-import uuid
 
 from app.application.ports.trust_registry import TrustRegistryRepository
 from app.domain.persistence import AuditEvent, AuditEventType, DuplicateEntityError

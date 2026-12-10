@@ -2,12 +2,34 @@ import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
+from app.config.environment_policy import is_production_like
 from app.domain.persistence import PersistenceConfigurationError
 
 
 _DATABASE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+# docker-compose's fallback passwords ("change-me-app", ...) and other well-known stand-ins.
+_PLACEHOLDER_PASSWORD_MARKERS = (
+    "change-me", "changeme", "placeholder", "not-for-production", "local-dev", "replace-me", "example",
+)
+
+
+def require_real_mongo_password(uri: str, *, setting: str) -> None:
+    """A production-like service never connects with no password or a known placeholder one.
+
+    The message names the setting only, never the URI or the password.
+    """
+    try:
+        password = unquote(urlsplit(uri).password or "")
+    except ValueError:
+        password = ""
+    lowered = password.casefold()
+    if not password or any(marker in lowered for marker in _PLACEHOLDER_PASSWORD_MARKERS):
+        raise PersistenceConfigurationError(
+            f"{setting} needs real credentials in a production-like environment "
+            "(no password or a docker-compose default / placeholder password)."
+        )
 
 
 @dataclass(frozen=True)
@@ -68,6 +90,13 @@ def load_mongo_settings(
     environ: Mapping[str, str] | None = None,
 ) -> MongoSettings:
     values = os.environ if environ is None else environ
+    settings = _load(values)
+    if settings.enabled and is_production_like(values.get("IDENTITY_ENVIRONMENT", "development")):
+        require_real_mongo_password(settings.uri, setting="IDENTITY_MONGO_URI")
+    return settings
+
+
+def _load(values: Mapping[str, str]) -> MongoSettings:
     return MongoSettings(
         enabled=_parse_bool(
             values.get("IDENTITY_MONGO_ENABLED", "false"),

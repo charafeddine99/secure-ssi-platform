@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Protocol
+from typing import Any, Protocol
 
 from app.domain.audit_outbox import AuditOutboxRecord
 from app.domain.bitstring_status_list import CredentialStatusEntry
@@ -128,6 +128,8 @@ class RevocationRepository(Protocol):
 class AuditEventRepository(Protocol):
     def append(self, event: AuditEvent) -> AuditEvent: ...
 
+    def verify_chain(self) -> Any: ...
+
     def get_by_id(self, event_id: str) -> AuditEvent | None: ...
 
     def list_recent(
@@ -151,4 +153,17 @@ class AuditEventRepository(Protocol):
         subject_ids: tuple[str, ...],
         limit: int = 100,
         skip: int = 0,
+    ) -> tuple[AuditEvent, ...]: ...
+
+    def list_by_organization(
+        self,
+        organization_id: str,
+        *,
+        event_types: tuple[AuditEventType, ...] = (),
+        since: datetime | None = None,
+        until: datetime | None = None,
+        limit: int = 50,
+        skip: int = 0,
+        issuer_windows: tuple[tuple[str, datetime, datetime | None], ...] = (),
+        session_ids: tuple[str, ...] = (),
     ) -> tuple[AuditEvent, ...]: ...

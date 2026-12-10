@@ -90,6 +90,8 @@ class _DurableSecurityAudit:
             pass
 
 
+INVALID_WALLET_REFERENCE = "invalid-wallet-reference"
+
 class HolderWalletService:
     def __init__(
         self,
@@ -305,9 +307,15 @@ class HolderWalletService:
         reason: str,
     ) -> None:
         now = self._now()
+        # A probe may send an empty or oversized wallet id. It is still recorded, under a fixed
+        # placeholder subject, so the caller gets the same "not found" answer instead of an audit
+        # validation error (500).
+        usable_subject = (
+            wallet_id if wallet_id.strip() and len(wallet_id) <= 200 else INVALID_WALLET_REFERENCE
+        )
         self._audit.record(
             AuditEventType.HOLDER_OWNERSHIP_REJECTED,
-            subject_id=wallet_id,
+            subject_id=usable_subject,
             actor_id=actor_id,
             correlation_id=correlation_id,
             occurred_at=now,
@@ -353,7 +361,9 @@ class PresentationChallengeService:
         issued_by: str,
         lifetime_seconds: int,
         correlation_id: str,
+        actor_id: str | None = None,
     ) -> PresentationChallenge:
+        # issued_by owns the challenge (a person, or their organization); actor_id is who asked, for the audit.
         now = self._now()
         challenge = PresentationChallenge(
             id=self._storage_id_generator(),
@@ -372,7 +382,7 @@ class PresentationChallengeService:
         self._audit.record(
             AuditEventType.CHALLENGE_ISSUED,
             subject_id=stored.challenge_id,
-            actor_id=issued_by,
+            actor_id=actor_id or issued_by,
             correlation_id=correlation_id,
             occurred_at=now,
             aggregate_type="presentation_challenge",
@@ -391,13 +401,14 @@ class PresentationChallengeService:
         challenge_id: str,
         *,
         actor_id: str,
+        owner_id: str | None = None,
     ) -> PresentationChallenge:
         challenge = self._challenges.get(challenge_id)
         if challenge is None:
             raise PresentationChallengeNotFoundError(
                 "The requested challenge was not found."
             )
-        allowed = challenge.issued_by == actor_id
+        allowed = challenge.issued_by in {actor_id, owner_id}
         if not allowed and challenge.requested_holder_did is not None:
             wallet = self._wallets.get_active_by_holder_did(
                 challenge.requested_holder_did

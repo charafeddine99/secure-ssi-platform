@@ -12,7 +12,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
-from app.api.v1.dependencies import get_audit_event_repository, require_permission
+from app.api.v1.dependencies import get_audit_checkpoint_service, get_audit_event_repository, require_permission
 from app.application.ports.repositories import AuditEventRepository
 from app.domain.auth import AuthenticatedPrincipal
 from app.domain.permissions import Permission
@@ -90,7 +90,7 @@ def _load_entries(
 @router.get("/audit/logs", response_model=AuditLogListResponse, operation_id="list_audit_logs")
 def list_audit_logs(
     audit_repo: Annotated[AuditEventRepository, Depends(get_audit_event_repository)],
-    _principal: Annotated[AuthenticatedPrincipal, Depends(require_permission(Permission.ADMIN_OPERATIONS_READ))],
+    _principal: Annotated[AuthenticatedPrincipal, Depends(require_permission(Permission.PLATFORM_AUDIT_READ))],
     event_type: str | None = Query(None, description="Filter by event type"),
     limit: int = Query(100, ge=1, le=500, description="Max logs to return"),
 ) -> AuditLogListResponse:
@@ -101,7 +101,7 @@ def list_audit_logs(
 @router.get("/audit_logs", response_model=AuditLogListResponse, operation_id="list_audit_logs_legacy_alias", include_in_schema=False)
 def list_audit_logs_alias(
     audit_repo: Annotated[AuditEventRepository, Depends(get_audit_event_repository)],
-    _principal: Annotated[AuthenticatedPrincipal, Depends(require_permission(Permission.ADMIN_OPERATIONS_READ))],
+    _principal: Annotated[AuthenticatedPrincipal, Depends(require_permission(Permission.PLATFORM_AUDIT_READ))],
     event_type: str | None = Query(None, description="Filter by event type"),
     limit: int = Query(100, ge=1, le=500, description="Max logs to return"),
 ) -> AuditLogListResponse:
@@ -113,10 +113,57 @@ def list_audit_logs_alias(
     )
 
 
+class AuditIntegrityResponse(BaseModel):
+    status: str
+    checked: int
+    unchained: int
+    first_broken_sequence: int | None = None
+
+
+@router.get("/audit/integrity", response_model=AuditIntegrityResponse)
+def get_audit_integrity(
+    audit_repo: Annotated[AuditEventRepository, Depends(get_audit_event_repository)],
+    _principal: Annotated[AuthenticatedPrincipal, Depends(require_permission(Permission.PLATFORM_AUDIT_READ))],
+) -> AuditIntegrityResponse:
+    report = audit_repo.verify_chain()
+    return AuditIntegrityResponse(
+        status=report.status,
+        checked=report.checked,
+        unchained=report.unchained,
+        first_broken_sequence=report.first_broken_sequence,
+    )
+
+
+class AuditAnchorResponse(BaseModel):
+    status: str
+    healthy: bool
+    checkpoints: int = 0
+    chain_head: int = 0
+    anchored_sequence: int = 0
+    store: str = ""
+    write_once: bool = False
+    detail: str = ""
+
+
+@router.get("/audit/anchor", response_model=AuditAnchorResponse)
+def get_audit_anchor(
+    checkpoints: Annotated[Any, Depends(get_audit_checkpoint_service)],
+    _principal: Annotated[AuthenticatedPrincipal, Depends(require_permission(Permission.PLATFORM_AUDIT_READ))],
+) -> AuditAnchorResponse:
+    """P-04: does the chain still hold every checkpointed event? Read-only; publishing runs as a job."""
+    if checkpoints is None:
+        return AuditAnchorResponse(status="NOT_CONFIGURED", healthy=False,
+                                   detail="No outside checkpoint store is configured.")
+    report = checkpoints.verify()
+    return AuditAnchorResponse(status=report.status, healthy=report.healthy, checkpoints=report.checkpoints,
+                               chain_head=report.chain_head, anchored_sequence=report.anchored_sequence,
+                               store=report.store, write_once=report.write_once, detail=report.detail)
+
+
 @router.get("/audit/stats")
 def get_audit_stats(
     audit_repo: Annotated[AuditEventRepository, Depends(get_audit_event_repository)],
-    _principal: Annotated[AuthenticatedPrincipal, Depends(require_permission(Permission.ADMIN_OPERATIONS_READ))],
+    _principal: Annotated[AuthenticatedPrincipal, Depends(require_permission(Permission.PLATFORM_AUDIT_READ))],
 ) -> dict[str, Any]:
     logs = _load_entries(audit_repo, None, 200)
     type_counts: dict[str, int] = {}
