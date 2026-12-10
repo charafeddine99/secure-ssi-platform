@@ -1947,3 +1947,169 @@ html[data-bs-theme="dark"] .badge.bg-red-lt {
 .ssi-pass-status-not-yet-valid::before { background: #fbbf24; }
 .ssi-pass-note { font-size: 0.8125rem; color: rgba(255, 255, 255, 0.92); }
 .ssi-pass-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* ===================== Cinematic redesign (live backdrop, brand, glass) ===================== */
+
+/* Live canvas backdrop (src/theme/CinematicBackdrop.tsx). */
+.ssi-cinematic {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: -1;
+  pointer-events: none;
+  display: block;
+  animation: ssi-fade-in 1.4s ease both;
+}
+
+html[data-ssi-backdrop="cinematic"] body {
+  background-color: #05080f;
+}
+
+html[data-bs-theme="light"][data-ssi-backdrop="cinematic"] body {
+  background-color: #f4f6fb;
+}
+
+@keyframes ssi-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.ssi-backdrop-preview-cinematic {
+  background:
+    radial-gradient(2px 2px at 30% 40%, #fff, transparent),
+    radial-gradient(2px 2px at 62% 28%, #fff, transparent),
+    radial-gradient(2px 2px at 75% 64%, #a5f3fc, transparent),
+    linear-gradient(120deg, transparent 30%, rgba(255, 255, 255, 0.08) 50%, transparent 70%),
+    radial-gradient(60% 80% at 20% 15%, var(--ssi-accent-glow), transparent 70%),
+    radial-gradient(50% 60% at 85% 85%, rgba(168, 85, 247, 0.35), transparent 70%),
+    #05080f;
+}
+
+/* Brand. */
+.ssi-brand {
+  color: var(--tblr-body-color);
+}
+
+.ssi-brand-mark {
+  filter: drop-shadow(0 4px 14px rgba(79, 70, 229, 0.45));
+  transition: transform 0.35s cubic-bezier(0.2, 0.7, 0.2, 1), filter 0.35s ease;
+}
+
+.ssi-brand:hover .ssi-brand-mark {
+  transform: rotate(-6deg) scale(1.06);
+  filter: drop-shadow(0 6px 20px rgba(6, 182, 212, 0.55));
+}
+
+.ssi-brand-name {
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.ssi-brand-accent {
+  background: linear-gradient(90deg, #818cf8, #22d3ee);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.ssi-brand-tagline {
+  margin-top: 0.2rem;
+  font-size: 0.6rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--tblr-secondary);
+}
+
+/* Typography. */
+.page-title,
+h1, .h1 {
+  letter-spacing: -0.025em;
+}
+
+.page-pretitle {
+  letter-spacing: 0.14em;
+  font-weight: 600;
+}
+
+/* Glass surfaces over the live scene: deeper blur, a lit top edge. */
+html[data-ssi-backdrop="cinematic"][data-bs-theme="dark"] .card {
+  background-color: rgba(11, 17, 32, 0.62);
+  border-color: rgba(148, 163, 184, 0.14);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 24px 48px -24px rgba(0, 0, 0, 0.75);
+}
+
+html[data-ssi-backdrop="cinematic"][data-bs-theme="light"] .card {
+  background-color: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+}
+
+html[data-ssi-backdrop="cinematic"] .card::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--tblr-primary) 70%, #fff), transparent);
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+html[data-ssi-backdrop="cinematic"] .navbar.navbar-vertical[data-bs-theme="dark"],
+html[data-ssi-backdrop="cinematic"] .navbar.ssi-topbar[data-bs-theme="dark"] {
+  background: rgba(5, 8, 15, 0.55);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+}
+
+html[data-ssi-backdrop="cinematic"][data-bs-theme="dark"] .ssi-band {
+  background: radial-gradient(60% 120% at 85% 0%, var(--ssi-accent-soft), transparent 70%);
+}
+
+/* Buttons: gradient primary with a soft glow and sheen. */
+.btn-primary {
+  background-image: linear-gradient(135deg, color-mix(in oklab, var(--tblr-primary) 80%, #fff) 0%, var(--tblr-primary) 45%, color-mix(in oklab, var(--tblr-primary) 70%, #06b6d4) 100%);
+  border-color: transparent;
+}
+
+.btn-primary:hover,
+.btn-primary:focus-visible {
+  filter: brightness(1.08);
+}
+
+/* Sign-in / sign-up cover: let the live scene play through. */
+html[data-ssi-backdrop="cinematic"] .ssi-auth-cover {
+  background:
+    linear-gradient(180deg, transparent 40%, rgba(5, 8, 15, 0.85) 100%),
+    radial-gradient(60% 60% at 70% 30%, var(--ssi-accent-soft), transparent 70%);
+}
+
+html[data-ssi-backdrop="cinematic"][data-bs-theme="dark"] .ssi-auth-panel {
+  background: rgba(5, 8, 15, 0.72) !important;
+  border-right: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.ssi-cover-title {
+  letter-spacing: -0.03em;
+  text-shadow: 0 8px 40px rgba(0, 0, 0, 0.5);
+}
+
+/* Scrollbar in dark mode. */
+html[data-bs-theme="dark"] {
+  scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ssi-cinematic,
+  .ssi-brand-mark {
+    animation: none;
+    transition: none;
+  }
+}
