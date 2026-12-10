@@ -1040,3 +1040,245 @@ html body .ssi-action .card-title {
   html body .card::before,
   html body .card::after { transition: none; }
 }
+
+/* ---------- Looping background video (src/theme/VideoBackdrop.tsx) ---------- */
+.ssi-video-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background: #05060a;
+}
+
+.ssi-video-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transform: scale(1.04);
+  transition: opacity 1.6s ease;
+}
+
+.ssi-video-layer.is-front {
+  opacity: 1;
+}
+
+/* Keeps text readable: darker on the content side, a vignette, and calmer in workspaces. */
+.ssi-video-shade {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(60% 45% at 50% 32%, rgba(5, 6, 10, 0.5) 0%, rgba(5, 6, 10, 0) 100%),
+    radial-gradient(120% 90% at 50% 40%, rgba(5, 6, 10, 0.2) 0%, rgba(5, 6, 10, 0.78) 100%),
+    linear-gradient(180deg, rgba(5, 6, 10, 0.35) 0%, rgba(5, 6, 10, 0.2) 40%, rgba(5, 6, 10, 0.7) 100%);
+}
+
+html:not([data-ssi-area="public"]) .ssi-video-shade {
+  background:
+    radial-gradient(120% 90% at 60% 30%, rgba(5, 6, 10, 0.45) 0%, rgba(5, 6, 10, 0.85) 100%),
+    rgba(5, 6, 10, 0.35);
+}
+
+html[data-bs-theme="light"] .ssi-video-backdrop {
+  background: #f7f7f8;
+}
+
+html[data-bs-theme="light"] .ssi-video-layer {
+  opacity: 0;
+}
+
+html[data-bs-theme="light"] .ssi-video-layer.is-front {
+  opacity: 0.16;
+  filter: grayscale(0.3) brightness(1.6);
+}
+
+html[data-bs-theme="light"] .ssi-video-shade {
+  background: radial-gradient(120% 90% at 50% 40%, rgba(247, 247, 248, 0.3), rgba(247, 247, 248, 0.85));
+}
+
+.ssi-backdrop-preview-video {
+  background:
+    radial-gradient(14% 22% at 72% 35%, rgba(129, 140, 248, 0.8), transparent 70%),
+    radial-gradient(10% 16% at 28% 62%, rgba(34, 211, 238, 0.7), transparent 70%),
+    linear-gradient(120deg, transparent 40%, rgba(255, 255, 255, 0.06) 55%, transparent 70%),
+    #05060a;
+}
+
+html[data-ssi-backdrop="video"] body {
+  background-color: #05060a !important;
+}
+
+/* =====================================================================
+ * Same premium surface for every box that is not a .card: landing steps
+ * and CTA, bordered panels, option tiles, alerts, menus, dialogs.
+ * ===================================================================== */
+html body :is(.pm-steps li, .pm-cta, .pm-glass, .border.rounded.p-3, .form-selectgroup-boxes .form-selectgroup-label) {
+  position: relative;
+  border: 0 !important;
+  border-radius: 16px !important;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0.012) 38%, rgba(255, 255, 255, 0) 100%),
+    rgba(13, 14, 18, 0.8);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.075),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 1px 2px rgba(0, 0, 0, 0.4),
+    0 16px 40px -20px rgba(0, 0, 0, 0.8);
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  transition: box-shadow 0.25s ease, transform 0.25s var(--pm-ease);
+}
+
+html body .pm-cta {
+  background:
+    radial-gradient(60% 120% at 50% 0%, color-mix(in oklab, var(--tblr-primary) 22%, transparent), transparent 70%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0)),
+    rgba(13, 14, 18, 0.8);
+}
+
+html[data-bs-theme="light"] body :is(.pm-steps li, .pm-cta, .pm-glass, .border.rounded.p-3, .form-selectgroup-boxes .form-selectgroup-label) {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.86));
+  box-shadow:
+    0 0 0 1px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 #fff,
+    0 1px 2px rgba(15, 23, 42, 0.05),
+    0 12px 32px -18px rgba(15, 23, 42, 0.18);
+}
+
+html body .form-selectgroup-boxes .form-selectgroup-input:checked + .form-selectgroup-label {
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--tblr-primary) 65%, transparent),
+    0 0 0 4px color-mix(in oklab, var(--tblr-primary) 16%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+/* Pointer light on the same boxes (cardGlow.ts sets --mx/--my on them too). */
+html body :is(.pm-steps li, .pm-cta, .pm-glass, .border.rounded.p-3, .form-selectgroup-boxes .form-selectgroup-label)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(480px circle at var(--mx, 50%) var(--my, -300px), color-mix(in oklab, var(--tblr-primary) 9%, transparent), transparent 45%);
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+
+html body :is(.pm-steps li, .pm-cta, .pm-glass, .border.rounded.p-3, .form-selectgroup-boxes .form-selectgroup-label)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(240px circle at var(--mx, 50%) var(--my, -300px), color-mix(in oklab, var(--tblr-primary) 80%, #fff), transparent 65%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+
+html body :is(.pm-steps li, .pm-cta, .pm-glass, .border.rounded.p-3, .form-selectgroup-boxes .form-selectgroup-label):hover::before,
+html body :is(.pm-steps li, .pm-cta, .pm-glass, .border.rounded.p-3, .form-selectgroup-boxes .form-selectgroup-label):hover::after {
+  opacity: 1;
+}
+
+html body .pm-steps li:hover {
+  transform: translateY(-2px);
+}
+
+/* Alerts, menus, dialogs, drawers: same radius, ring and glass. */
+html body .alert {
+  border: 0;
+  border-radius: 14px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+}
+
+html body :is(.modal-content, .dropdown-menu, .toast) {
+  border: 0;
+  border-radius: 14px;
+  background: rgba(15, 16, 21, 0.92);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 30px 60px -20px rgba(0, 0, 0, 0.85);
+  backdrop-filter: blur(24px) saturate(150%);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+}
+
+html body .offcanvas {
+  background: rgba(12, 13, 17, 0.9);
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(24px) saturate(150%);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+}
+
+html[data-bs-theme="light"] body :is(.modal-content, .dropdown-menu, .toast, .offcanvas) {
+  background: rgba(255, 255, 255, 0.95);
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.08), 0 24px 48px -20px rgba(15, 23, 42, 0.25);
+}
+
+/* Tabler steps (wizards): accent dots on the premium palette. */
+html body .steps .step-item.active,
+html body .steps .step-item::before {
+  font-variant-numeric: tabular-nums;
+}
+
+/* =====================================================================
+ * One background everywhere: the old per-area illustrations and panel
+ * gradients are switched off so the shared backdrop shows on every page.
+ * ===================================================================== */
+html,
+html[data-ssi-area] {
+  --ssi-art: none !important;
+}
+
+html[data-bs-theme] body .ssi-auth-panel,
+html[data-bs-theme] body .ssi-auth-cover,
+html[data-bs-theme] body .page,
+html[data-bs-theme] body .page-wrapper,
+html[data-bs-theme] body .page-body {
+  background: transparent !important;
+}
+
+html[data-bs-theme] body .ssi-auth-panel {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+  border: 0 !important;
+}
+
+html body .ssi-auth-panel::before,
+html body .ssi-auth-panel::after,
+html body .ssi-auth-cover::before,
+html body .ssi-auth-cover::after,
+html body .ssi-band > .ssi-band-art,
+html body .empty::before {
+  display: none !important;
+}
+
+/* The sign-in / sign-up / recovery form is a premium glass card. */
+html body .ssi-auth-form {
+  position: relative;
+  border: 0 !important;
+  border-radius: 20px !important;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0.012) 40%, rgba(255, 255, 255, 0) 100%),
+    rgba(12, 13, 17, 0.82) !important;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 1px 2px rgba(0, 0, 0, 0.4),
+    0 30px 80px -30px rgba(0, 0, 0, 0.9) !important;
+  backdrop-filter: blur(26px) saturate(150%);
+  -webkit-backdrop-filter: blur(26px) saturate(150%);
+}
+
+html[data-bs-theme="light"] body .ssi-auth-form {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.97), rgba(255, 255, 255, 0.9)) !important;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.08), inset 0 1px 0 #fff, 0 24px 60px -28px rgba(15, 23, 42, 0.25) !important;
+}
