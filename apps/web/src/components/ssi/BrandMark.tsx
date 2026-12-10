@@ -9,7 +9,7 @@ import { Link } from "react-router-dom";
 export const BrandMark: React.FC<{ inverse?: boolean; to?: string; className?: string; tagline?: boolean }> = ({ to = "/", className, tagline = true }) => {
   const id = React.useId().replace(/[^a-zA-Z0-9]/g, "");
   return (
-    <Link to={to} className={["navbar-brand ssi-brand d-inline-flex align-items-center gap-2 text-decoration-none", className ?? ""].filter(Boolean).join(" ")} aria-label="Secure SSI Platform home">
+    <Link to={to} className={["navbar-brand ssi-brand d-inline-flex align-items-center gap-2 text-decoration-none", className ?? ""].filter(Boolean).join(" ")}>
       <svg width="36" height="36" viewBox="0 0 40 40" aria-hidden="true" focusable="false" className="ssi-brand-mark flex-shrink-0">
         <defs>
           <linearGradient id={`${id}f`} x1="6" y1="3" x2="34" y2="37" gradientUnits="userSpaceOnUse">
@@ -32,7 +32,7 @@ export const BrandMark: React.FC<{ inverse?: boolean; to?: string; className?: s
       </svg>
       <span className="ssi-brand-text d-flex flex-column lh-1">
         <span className="ssi-brand-name">Secure <span className="ssi-brand-accent">SSI</span></span>
-        {tagline && <span className="ssi-brand-tagline d-none d-sm-block">Self-sovereign identity</span>}
+        {tagline && <span className="ssi-brand-tagline d-none d-sm-block" aria-hidden="true">Self-sovereign identity</span>}
       </span>
     </Link>
   );

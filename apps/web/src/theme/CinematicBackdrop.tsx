@@ -84,8 +84,12 @@ export const CinematicBackdrop: React.FC<{ mode: "dark" | "light"; accentKey: st
     const accent = readAccent();
     const teal: Rgb = [45, 212, 191];
     const violet: Rgb = [168, 85, 247];
-    const base: Rgb = dark ? [5, 8, 18] : [244, 246, 251];
-    const strength = dark ? 1 : 0.45;
+    const base: Rgb = dark ? [7, 8, 11] : [247, 247, 248];
+    const modeStrength = dark ? 1 : 0.45;
+    // Full scene on public pages; a calm, dimmer scene behind workspace content.
+    const targetIntensity = () => (document.documentElement.dataset.ssiArea === "public" ? 1 : 0.42);
+    let intensity = targetIntensity();
+    let strength = modeStrength * intensity;
     const grain = makeGrain();
     const grainPattern = ctx.createPattern(grain, "repeat");
     const nodes = seedNodes();
@@ -128,19 +132,21 @@ export const CinematicBackdrop: React.FC<{ mode: "dark" | "light"; accentKey: st
 
     const draw = (now: number) => {
       const t = (now - start) / 1000;
+      intensity += (targetIntensity() - intensity) * 0.06;
+      strength = modeStrength * intensity;
       const fov = Math.min(width, height) * 0.9;
 
       // Base and atmosphere.
       const sky = ctx.createLinearGradient(0, 0, width * 0.4, height);
-      sky.addColorStop(0, rgba(mix(base, accent, dark ? 0.08 : 0.04), 1));
+      sky.addColorStop(0, rgba(mix(base, accent, dark ? 0.04 : 0.03), 1));
       sky.addColorStop(1, rgba(base, 1));
       ctx.fillStyle = sky;
       ctx.fillRect(0, 0, width, height);
 
       ctx.globalCompositeOperation = dark ? "lighter" : "source-over";
-      orb(width * (0.22 + 0.08 * Math.sin(t * 0.07)), height * (0.18 + 0.06 * Math.cos(t * 0.05)), Math.max(width, height) * 0.55, accent, 0.30);
-      orb(width * (0.84 + 0.05 * Math.cos(t * 0.06)), height * (0.22 + 0.07 * Math.sin(t * 0.08)), Math.max(width, height) * 0.42, teal, 0.16);
-      orb(width * (0.68 + 0.07 * Math.sin(t * 0.045)), height * (0.92 + 0.04 * Math.cos(t * 0.07)), Math.max(width, height) * 0.5, violet, 0.14);
+      orb(width * (0.22 + 0.08 * Math.sin(t * 0.07)), height * (0.18 + 0.06 * Math.cos(t * 0.05)), Math.max(width, height) * 0.55, accent, 0.16);
+      orb(width * (0.84 + 0.05 * Math.cos(t * 0.06)), height * (0.22 + 0.07 * Math.sin(t * 0.08)), Math.max(width, height) * 0.42, teal, 0.07);
+      orb(width * (0.68 + 0.07 * Math.sin(t * 0.045)), height * (0.92 + 0.04 * Math.cos(t * 0.07)), Math.max(width, height) * 0.5, violet, 0.08);
 
       // Camera: slow dolly plus a little pointer parallax.
       camX += ((mouseX * 60 + Math.sin(t * 0.05) * 120) - camX) * 0.03;
@@ -178,12 +184,12 @@ export const CinematicBackdrop: React.FC<{ mode: "dark" | "light"; accentKey: st
           const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
           if (d > LINK_DISTANCE) continue;
           const fade = (1 - d / LINK_DISTANCE) * Math.min(1, 700 / ((p.depth + q.depth) / 2));
-          ctx.strokeStyle = rgba(mix(accent, teal, 0.35), 0.32 * fade * strength);
+          ctx.strokeStyle = rgba(mix(accent, [255, 255, 255], 0.35), 0.3 * fade * strength);
           ctx.beginPath();
           ctx.moveTo(p.x, p.y);
           ctx.lineTo(q.x, q.y);
           ctx.stroke();
-          if (!reduced && pulses.length < 14 && Math.random() < 0.0009) pulses.push({ a: i, b: j, t: 0, speed: 0.006 + Math.random() * 0.01 });
+          if (!reduced && intensity > 0.7 && pulses.length < 10 && Math.random() < 0.0009) pulses.push({ a: i, b: j, t: 0, speed: 0.006 + Math.random() * 0.01 });
         }
       }
 
@@ -206,21 +212,24 @@ export const CinematicBackdrop: React.FC<{ mode: "dark" | "light"; accentKey: st
         ctx.fill();
       }
 
-      // Nodes with soft glow and a gentle twinkle.
+      // Nodes: crisp points with a small halo (no large glowing blobs behind content).
       for (let i = 0; i < nodes.length; i += 1) {
         const p = projected[i];
         if (!p) continue;
         const n = nodes[i];
         const near = Math.min(1, 900 / p.depth);
-        const twinkle = 0.65 + 0.35 * Math.sin(t * 1.3 + n.tw);
-        const r = n.r * p.s * 2.2;
-        const glow = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 5);
-        glow.addColorStop(0, rgba(mix(accent, [255, 255, 255], 0.55), 0.85 * near * twinkle * strength));
-        glow.addColorStop(0.25, rgba(accent, 0.25 * near * twinkle * strength));
-        glow.addColorStop(1, rgba(accent, 0));
-        ctx.fillStyle = glow;
+        const twinkle = 0.7 + 0.3 * Math.sin(t * 1.1 + n.tw);
+        const r = Math.max(0.6, n.r * p.s * 0.75);
+        const halo = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 4);
+        halo.addColorStop(0, rgba(accent, 0.22 * near * strength));
+        halo.addColorStop(1, rgba(accent, 0));
+        ctx.fillStyle = halo;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, r * 5, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, r * 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = rgba(mix(accent, [255, 255, 255], 0.75), 0.75 * near * twinkle * strength);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -229,7 +238,7 @@ export const CinematicBackdrop: React.FC<{ mode: "dark" | "light"; accentKey: st
       const sx = width * sweep;
       const beam = ctx.createLinearGradient(sx - width * 0.25, 0, sx + width * 0.25, height);
       beam.addColorStop(0, rgba([255, 255, 255], 0));
-      beam.addColorStop(0.5, rgba(mix(accent, [255, 255, 255], 0.7), 0.05 * strength));
+      beam.addColorStop(0.5, rgba(mix(accent, [255, 255, 255], 0.7), 0.035 * strength));
       beam.addColorStop(1, rgba([255, 255, 255], 0));
       ctx.fillStyle = beam;
       ctx.fillRect(0, 0, width, height);
