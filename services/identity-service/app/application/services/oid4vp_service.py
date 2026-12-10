@@ -29,7 +29,6 @@ from app.domain.oid4vp import (
 from app.domain.dcql import (
     DcqlQuery,
     MalformedDcqlQueryError,
-    UnsupportedDcqlFeatureError,
     DcqlEvaluationResult,
 )
 from app.application.services.dcql_engine import (

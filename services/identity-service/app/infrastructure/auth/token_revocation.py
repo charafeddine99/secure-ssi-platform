@@ -9,7 +9,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from datetime import datetime, timezone
-from typing import Dict, Optional, Set
+from typing import Dict, Optional
 
 
 class TokenRevocationStore:

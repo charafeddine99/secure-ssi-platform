@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any
+from typing import Annotated
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 
 from app.api.v1.dependencies import (

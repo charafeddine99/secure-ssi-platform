@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import secrets
 from app.services.credential_validator import PROGRAM_CODE_PATTERN
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 
 from app.application.ports.holder_wallet import HolderWalletRepository

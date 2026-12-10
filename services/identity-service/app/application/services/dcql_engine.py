@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Sequence
 from app.domain.dcql import (
-    DcqlClaimMatch,
     DcqlClaimQuery,
     DcqlCredentialMatch,
     DcqlCredentialQuery,
@@ -10,7 +9,6 @@ from app.domain.dcql import (
     DcqlEvaluationResult,
     DcqlQuery,
     MalformedDcqlQueryError,
-    UnsupportedDcqlFeatureError,
 )
 
 # Supported credential formats in the V2.1 Project Profile
