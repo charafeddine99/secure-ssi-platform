@@ -1,6 +1,7 @@
 import React from "react";
 import { AppearancePanel } from "./AppearancePanel.tsx";
 import { CinematicBackdrop } from "./CinematicBackdrop.tsx";
+import { installCardGlow } from "./cardGlow.ts";
 import {
   AppearanceContext,
   DEFAULT_APPEARANCE,
@@ -13,6 +14,8 @@ import {
 export const AppearanceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [appearance, setAppearance] = React.useState<Appearance>(readAppearance);
   const [panelOpen, setPanelOpen] = React.useState(false);
+
+  React.useEffect(() => installCardGlow(), []);
 
   React.useLayoutEffect(() => {
     applyAppearance(appearance);
