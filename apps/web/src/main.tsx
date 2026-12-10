@@ -5,6 +5,7 @@ import "@tabler/core/dist/css/tabler.min.css";
 import "@tabler/core/dist/css/tabler-themes.min.css";
 import App from "./App.tsx";
 import "./styles/app.css";
+import "./styles/premium.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

@@ -1,6 +1,6 @@
 import React from "react";
 import { Link, Navigate, useLocation } from "react-router-dom";
-import { IconCircleCheck, IconLogin2, IconMail, IconPalette } from "@tabler/icons-react";
+import { IconCircleCheck, IconLogin2, IconMail, IconPalette, IconShieldCheck } from "@tabler/icons-react";
 import { resendEmailVerification } from "../../api/emailVerification.ts";
 import { Alert } from "../../components/ui/Alert.tsx";
 import { Button } from "../../components/ui/Button.tsx";
@@ -12,7 +12,8 @@ import { roleHomePath } from "../../routes/navigation.ts";
 import { useAppearance, useArtArea } from "../../theme/appearance.ts";
 import { ModeToggle } from "../../theme/ModeToggle.tsx";
 
-const POINTS = ["W3C Verifiable Credentials 2.0", "OpenID4VCI and OpenID4VP", "Every verification check shown separately"];
+const POINTS = ["W3C Verifiable Credentials 2.0", "OpenID4VCI and OpenID4VP", "Passkeys and step-up"];
+const CHECKS = ["Signature valid", "Issuer in the trust registry", "Not revoked", "Within validity period", "Holder consented"];
 
 /** Tabler sign-in-cover layout: form column + brand artwork column. */
 export const LoginPage: React.FC = () => {
@@ -70,7 +71,7 @@ export const LoginPage: React.FC = () => {
   return (
     <div className="page">
       <div className="row g-0 flex-fill">
-        <main id="main" tabIndex={-1} className="col-12 col-lg-6 col-xl-5 border-top-wide border-primary d-flex flex-column justify-content-center bg-body ssi-auth-panel">
+        <main id="main" tabIndex={-1} className="col-12 col-lg-6 col-xl-5 d-flex flex-column justify-content-center bg-body ssi-auth-panel">
           <div className="container ssi-auth-form my-5 px-4">
             <div className="mb-5 d-flex align-items-center justify-content-between">
               <BrandMark />
@@ -137,15 +138,31 @@ export const LoginPage: React.FC = () => {
           </div>
         </main>
         <div className="col-12 col-lg-6 col-xl-7 d-none d-lg-block">
-          <div className="ssi-auth-cover h-100 min-vh-100 d-flex flex-column justify-content-end p-5">
-            <h2 className="display-6 fw-bold mb-4 ssi-cover-title">Verifiable credentials you can trust.</h2>
-            <ul className="list-unstyled d-flex flex-column gap-2 mb-0 fs-3">
-              {POINTS.map((point) => (
-                <li key={point} className="d-flex align-items-center gap-2 text-secondary-light">
-                  <IconCircleCheck size={20} className="text-teal" aria-hidden="true" />{point}
-                </li>
-              ))}
-            </ul>
+          <div className="ssi-auth-cover pm-auth-cover h-100 min-vh-100 d-flex flex-column justify-content-center p-5">
+            <div className="pm-auth-showcase">
+              <h2 className="pm-auth-title">Every check, shown on its own.</h2>
+              <p className="pm-auth-lead">A verifier sees exactly why a credential passed — or why it did not.</p>
+              <div className="pm-verify-card" aria-hidden="true">
+                <div className="pm-verify-head">
+                  <span className="pm-verify-badge"><IconShieldCheck size={18} /></span>
+                  <div>
+                    <div className="pm-verify-name">University Degree</div>
+                    <div className="pm-verify-sub">Presented just now · OpenID4VP</div>
+                  </div>
+                  <span className="pm-verify-status">Verified</span>
+                </div>
+                <ul className="pm-verify-checks">
+                  {CHECKS.map((check, index) => (
+                    <li key={check} className="pm-verify-check" data-step={index}>
+                      <IconCircleCheck size={16} />{check}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <ul className="pm-auth-points list-unstyled mb-0">
+                {POINTS.map((point) => <li key={point}>{point}</li>)}
+              </ul>
+            </div>
           </div>
         </div>
       </div>

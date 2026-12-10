@@ -1,6 +1,8 @@
 import React from "react";
 import { AppearancePanel } from "./AppearancePanel.tsx";
 import { CinematicBackdrop } from "./CinematicBackdrop.tsx";
+import { VideoBackdrop } from "./VideoBackdrop.tsx";
+import { installCardGlow } from "./cardGlow.ts";
 import {
   AppearanceContext,
   DEFAULT_APPEARANCE,
@@ -13,6 +15,8 @@ import {
 export const AppearanceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [appearance, setAppearance] = React.useState<Appearance>(readAppearance);
   const [panelOpen, setPanelOpen] = React.useState(false);
+
+  React.useEffect(() => installCardGlow(), []);
 
   React.useLayoutEffect(() => {
     applyAppearance(appearance);
@@ -29,9 +33,11 @@ export const AppearanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   return (
     <AppearanceContext.Provider value={value}>
-      {appearance.backdrop === "cinematic"
-        ? <CinematicBackdrop mode={appearance.mode} accentKey={appearance.primary} />
-        : <div className="ssi-scene" aria-hidden="true" />}
+      {appearance.backdrop === "video"
+        ? <VideoBackdrop />
+        : appearance.backdrop === "cinematic"
+          ? <CinematicBackdrop mode={appearance.mode} accentKey={appearance.primary} />
+          : <div className="ssi-scene" aria-hidden="true" />}
       {children}
       <AppearancePanel />
     </AppearanceContext.Provider>

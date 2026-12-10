@@ -33,7 +33,7 @@ function eventsPerDay(rows: AuditLogEntry[], days = 14): ChartDatum[] {
     const d = new Date(today);
     d.setDate(today.getDate() - i);
     const key = d.toISOString().slice(0, 10);
-    out.push({ label: d.toLocaleDateString(undefined, { day: "2-digit", month: "short" }), value: counts.get(key) ?? 0 });
+    out.push({ label: d.toLocaleDateString("en-GB", { day: "2-digit", month: "short" }), value: counts.get(key) ?? 0 });
   }
   return out;
 }

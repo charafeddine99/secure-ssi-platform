@@ -57,7 +57,6 @@ export const PageHeader: React.FC<HeaderProps> = ({ title, eyebrow, description,
 export const Page: React.FC<HeaderProps & { children: React.ReactNode; narrow?: boolean }> = ({ children, narrow = false, ...header }) => (
   <>
     <div className="ssi-band">
-      <div className="ssi-band-art" aria-hidden="true" />
       <PageHeader {...header} />
     </div>
     <div className="page-body ssi-band-body">
