@@ -2,12 +2,12 @@
  "passed": 32,
  "failed": 0,
  "measured": {
-  "backupWallClockMs": 121,
-  "backupServerMs": 56,
-  "backupBytes": 58109,
-  "restoreWallClockMs": 9758,
-  "restoreServerMs": 8754.45,
-  "applicationBootMs": 46889
+  "backupWallClockMs": 220,
+  "backupServerMs": 129.09,
+  "backupBytes": 73454,
+  "restoreWallClockMs": 11949,
+  "restoreServerMs": 10698.11,
+  "applicationBootMs": 54716
  },
  "note": "Same physical host: not host-loss evidence. Synthetic data of a few hundred documents.",
  "results": [
@@ -51,7 +51,7 @@
    "name": "archive contains recovery and ledger collections",
    "status": null,
    "pass": true,
-   "note": "collections=37"
+   "note": "collections=51"
   },
   {
    "area": "dr",
@@ -128,7 +128,7 @@
    "name": "index and collection options match for every collection",
    "status": null,
    "pass": true,
-   "note": "n=37"
+   "note": "n=51"
   },
   {
    "area": "dr",
@@ -191,7 +191,7 @@
    "name": "the restored audit chain gives the same verdict as the source",
    "status": 200,
    "pass": true,
-   "note": "BROKEN at 116"
+   "note": "BROKEN at 123"
   },
   {
    "area": "dr",

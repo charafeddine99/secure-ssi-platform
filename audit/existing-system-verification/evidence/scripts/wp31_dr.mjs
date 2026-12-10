@@ -109,7 +109,7 @@ const restoreStarted = Date.now();
 outcome = cli(backup.backupId, "restore_drill_wp31", real);
 measured.restoreWallClockMs = Date.now() - restoreStarted;
 measured.restoreServerMs = outcome.report.restoreDurationMs;
-fact("dr", "two-person restore into the separate mongod succeeds", outcome.report.status === "RESTORED_AND_VERIFIED" && outcome.code === 0, outcome.report.status);
+fact("dr", "two-person restore into the separate mongod succeeds", outcome.report.status === "RESTORED_AND_VERIFIED" && outcome.code === 0, `${outcome.report.status}${outcome.report.failureCode ? "/" + outcome.report.failureCode : ""}`);
 fact("dr", "index and collection options match for every collection", outcome.report.collections.every((c) => c.indexesMatch && c.optionsMatch), `n=${outcome.report.collections.length}`);
 fact("dr", "source database was not changed by the restore", outcome.report.sourceFingerprintUnchanged === true);
 outcome = cli(backup.backupId, "restore_drill_wp31", real);
