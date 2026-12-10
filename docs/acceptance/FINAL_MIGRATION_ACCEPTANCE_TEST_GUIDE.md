@@ -35,12 +35,11 @@ python audit/existing-system-verification/evidence/scripts/wp33_migration_rehear
 | 2.8 | TOTP rotation on the copy | New `IDENTITY_MFA_FACTOR_KEY_BASE64` + key id 2, old key in `IDENTITY_MFA_FACTOR_PREVIOUS_KEYS`, restart, `mfa_key_rotation status` then `rewrap --database <copy> --confirm-database <copy> --journal <file>` (dry run, then `--write`) | All sealed values under key id 2; a test user still signs in with their authenticator |
 | 2.9 | TOTP rollback | `mfa_key_rotation rollback --database <copy> --confirm-database <copy> --journal <file> --write` | Values back under key id 1; sign-in still works |
 
-## 3. Owner's working database: open decision
+## 3. Owner's working database: decided
 
 A migration batch was applied to the owner's working database earlier with the owner's approval (university +
-issuer administrator). The final master prompt says no real migration in this phase. The owner decides whether to
-keep it or roll it back with the same rollback command (batch id kept in the private WP-33 evidence). Nothing is
-rolled back without that decision.
+issuer administrator). On 2026-12-10 the owner decided to **keep** it. The rollback command and the backup taken
+before the apply stay available should that decision change.
 
 ## 4. Never
 
