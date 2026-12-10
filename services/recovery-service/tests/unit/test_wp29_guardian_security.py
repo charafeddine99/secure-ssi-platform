@@ -50,7 +50,6 @@ from tests.support import (
     FakeManagedKeyGateway,
     FakeRiskGateway,
     MutableClock,
-    Sequence,
     build_runtime,
     configure_guardians,
     enroll_guardian,

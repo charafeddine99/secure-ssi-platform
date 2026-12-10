@@ -75,7 +75,7 @@ async def evaluate_fraud_risk(
 
     except HTTPException:
         raise
-    except Exception as exc:
+    except Exception:
         logger.exception("Unexpected error during fraud evaluation pipeline")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

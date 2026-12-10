@@ -83,7 +83,7 @@ def test_rate_limit_exceeded_returns_429():
     test_client = TestClient(limiter_app)
 
     for _ in range(2):
-        r = test_client.get("/api/v1/fraud/stats")
+        test_client.get("/api/v1/fraud/stats")
 
     # 3rd request fails
     r_exceeded = test_client.get("/api/v1/fraud/stats")

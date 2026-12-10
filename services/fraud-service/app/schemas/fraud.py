@@ -1,6 +1,5 @@
 from pydantic import BaseModel, Field
 from typing import List, Dict, Optional, Any
-from datetime import datetime
 
 class FraudEvaluationRequest(BaseModel):
     did: str = Field(..., min_length=1, max_length=512, description="Kullanıcı veya Holder DID tanımlayıcısı")

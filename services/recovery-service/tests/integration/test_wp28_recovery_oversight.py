@@ -30,7 +30,7 @@ def _approve(client, runtime, body: dict, guardian_ids: list[str], index: int):
     )
 
 
-def test_admin_oversight_lists_cases_without_guardian_challenge(api) -> None:
+def test_admin_oversight_lists_cases_without_guardian_challenge(api) -> None:  # noqa: F811 (pytest fixture)
     client, runtime = api
     guardian_ids = _configure(client, runtime)
     body = _start(client, runtime)
@@ -58,7 +58,7 @@ def test_admin_oversight_lists_cases_without_guardian_challenge(api) -> None:
         assert "proof" not in response.text.casefold()
 
 
-def test_oversight_is_admin_only_and_state_filter_works(api) -> None:
+def test_oversight_is_admin_only_and_state_filter_works(api) -> None:  # noqa: F811 (pytest fixture)
     client, runtime = api
     _configure(client, runtime)
     body = _start(client, runtime)
@@ -88,7 +88,7 @@ def test_oversight_is_admin_only_and_state_filter_works(api) -> None:
     assert invalid.status_code == 422
 
 
-def test_admin_cannot_vote_or_bypass_quorum(api) -> None:
+def test_admin_cannot_vote_or_bypass_quorum(api) -> None:  # noqa: F811 (pytest fixture)
     client, runtime = api
     guardian_ids = _configure(client, runtime)
     body = _start(client, runtime)
@@ -119,7 +119,7 @@ def test_admin_cannot_vote_or_bypass_quorum(api) -> None:
     assert case["approvalCount"] == 0
 
 
-def test_timeline_visible_to_owner_and_assigned_guardian_only(api) -> None:
+def test_timeline_visible_to_owner_and_assigned_guardian_only(api) -> None:  # noqa: F811 (pytest fixture)
     client, runtime = api
     guardian_ids = _configure(client, runtime)
     body = _start(client, runtime)
@@ -138,7 +138,7 @@ def test_timeline_visible_to_owner_and_assigned_guardian_only(api) -> None:
     assert runtime.guardians[1].user_id not in owner.text
 
 
-def test_new_request_after_cancel_reject_or_expiry_under_same_policy(api) -> None:
+def test_new_request_after_cancel_reject_or_expiry_under_same_policy(api) -> None:  # noqa: F811 (pytest fixture)
     """Regression: a second request reused share version 1 and hit a conflict."""
     client, runtime = api
     guardian_ids = _configure(client, runtime)

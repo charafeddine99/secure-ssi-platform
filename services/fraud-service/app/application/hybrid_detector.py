@@ -5,7 +5,6 @@ import uuid
 from datetime import datetime, timezone
 from typing import Tuple, List, Dict
 from app.core.config import (
-    RISK_THRESHOLD_LOW,
     RISK_THRESHOLD_MEDIUM,
     RISK_THRESHOLD_HIGH,
     RISK_THRESHOLD_QUARANTINE,

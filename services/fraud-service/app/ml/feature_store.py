@@ -15,7 +15,7 @@ import hashlib
 import hmac
 import secrets
 from threading import Lock
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 
 class SlidingWindowFeatureStore:
