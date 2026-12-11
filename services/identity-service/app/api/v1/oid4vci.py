@@ -72,7 +72,7 @@ def create_credential_offer(
     payload: CreateOfferRequest,
     request: Request,
     scope: IssuerScope = Depends(
-        issuer_scope(OrgPermission.CREDENTIAL_ISSUE, Permission.CREDENTIALS_SIGN)
+        issuer_scope(OrgPermission.CREDENTIAL_ISSUE)
     ),
     service: Oid4vciService = Depends(get_oid4vci_service),
 ) -> CredentialOfferResponse:
@@ -84,6 +84,12 @@ def create_credential_offer(
     if not service.supports_issuer(issuer_did):
         raise PermissionDeniedError(
             "This issuer has no configured credential signing key."
+        )
+    # Scenario 8: being a real, verified issuer is not enough; each type needs the approved authorization.
+    not_approved = sorted(set(payload.credential_configuration_ids) - set(scope.approved_types))
+    if not_approved:
+        raise PermissionDeniedError(
+            "The organization is not approved to issue: " + ", ".join(not_approved) + "."
         )
     try:
         offer = service.create_offer(
@@ -130,14 +136,10 @@ def list_credential_offers(
 ) -> list[CredentialOfferResponse]:
     principal = resolver.principal
     base_url = service.credential_issuer  # configured identifier, never the Host header
-    is_issuer = resolver.enforced or any(
-        (r.value if hasattr(r, "value") else str(r)).lower() in {"issuer", "admin"}
-        for r in principal.roles
-    )
-
-    if is_issuer and request.query_params.get("as_issuer") == "true":
+    # Issuer offers only through an organization (the resolver checks membership and capability).
+    if request.query_params.get("as_issuer") == "true":
         issuer_did = resolver.resolve(
-            OrgPermission.CREDENTIAL_ISSUE, Permission.CREDENTIALS_SIGN
+            OrgPermission.CREDENTIAL_ISSUE
         ).issuer_did
         offers = service.list_offers_by_issuer(issuer_did=issuer_did)
     else:
@@ -184,7 +186,7 @@ def get_credential_offer(
     # The issuing authority sees its offers; anyone else only offers addressed to them (else 404).
     try:
         issuer_did = resolver.resolve(
-            OrgPermission.CREDENTIAL_ISSUE, Permission.CREDENTIALS_SIGN
+            OrgPermission.CREDENTIAL_ISSUE
         ).issuer_did
     except (PermissionDeniedError, OrganizationError):
         issuer_did = None

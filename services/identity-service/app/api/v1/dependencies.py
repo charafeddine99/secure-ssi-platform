@@ -1208,8 +1208,11 @@ def require_permission(
     def authorize(
         principal: AuthenticatedPrincipal = Depends(get_current_principal),
         service: AuthorizationService = Depends(get_authorization_service),
+        step_up: StepUpService = Depends(get_step_up_service),
     ) -> AuthenticatedPrincipal:
         service.require_permission(principal, permission)
+        # STEP 5: platform staff need a confirmed authenticator before any permission of theirs counts.
+        step_up.require_privileged_factor(principal)
         return principal
 
     return authorize

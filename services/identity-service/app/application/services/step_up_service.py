@@ -20,6 +20,7 @@ from pymongo.errors import DuplicateKeyError, PyMongoError
 from app.config.step_up_settings import StepUpSettings
 from app.domain.auth import AuthenticatedPrincipal
 from app.domain.exceptions import PermissionDeniedError
+from app.domain.permissions import PLATFORM_ROLES
 from app.domain.persistence import PersistenceUnavailableError
 
 
@@ -36,6 +37,10 @@ _REQUIRED_CLAIMS = ["iss", "sub", "aud", "iat", "exp", "jti", "sid", "act", "res
 
 class StepUpRequiredError(PermissionDeniedError):
     """A fresh second factor is missing, stale, replayed or for something else."""
+
+
+class PrivilegedFactorRequiredError(PermissionDeniedError):
+    """A platform staff account has no confirmed authenticator yet (STEP 5)."""
 
 
 class StepUpLockedError(StepUpRequiredError):
@@ -67,6 +72,18 @@ class StepUpService:
     @property
     def required(self) -> bool:
         return self._settings.required
+
+    def require_privileged_factor(self, principal: AuthenticatedPrincipal) -> None:
+        """STEP 5: platform staff act only with a confirmed authenticator (when the setting asks for it).
+
+        Enrolling one needs only a signed-in session, so this never locks anyone out of enrolling.
+        """
+        if not self._settings.privileged_factor_required or not PLATFORM_ROLES.intersection(principal.roles):
+            return
+        factor = self._factor(principal.id)
+        if not (factor and factor.get("confirmed")):
+            raise PrivilegedFactorRequiredError(
+                "Platform staff must enrol an authenticator before using their permissions.")
 
     @property
     def factor_binding_required(self) -> bool:

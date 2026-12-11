@@ -23,6 +23,8 @@ from app.application.services.oid4vci_service import build_holder_jwt_proof
 from app.infrastructure.crypto.multibase import encode_base58_btc
 from app.main import app
 
+pytestmark = pytest.mark.usefixtures("legacy_accounts_migrated_to_organizations")
+
 client = TestClient(app)
 VICTIM = "user-sec01-victim"
 

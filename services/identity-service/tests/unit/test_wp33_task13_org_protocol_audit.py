@@ -15,6 +15,7 @@ from app.domain.persistence import AuditEvent, AuditEventType
 from app.infrastructure.persistence.mappers import new_object_id
 from tests.unit.test_organizations import ALICE, CAROL, REVIEWER, World
 from tests.unit.test_p03_organization_audit import AUDITOR, world  # noqa: F401  (fixture)
+from tests.support.capability_evidence import APPROVAL_BODY, authorizations
 
 DID = "did:web:uni.example"
 
@@ -31,13 +32,13 @@ def _append(world: World, event_type: str, actor: str, metadata: dict[str, str],
 
 def _issuer(world: World, org: str, did: str, who=ALICE) -> str:  # noqa: F811
     cap = world.as_(who).post(f"/api/v1/organizations/{org}/capabilities", json={
-        "type": "ISSUER", "credentialTypes": ["UniversityDegree"], "purpose": "Diplomas", "issuerDid": did}).json()
+        "type": "ISSUER", "credentialTypes": ["UniversityDegree"], "authorizations": authorizations(["UniversityDegree"]), "purpose": "Diplomas", "issuerDid": did}).json()
     return cap["capabilityId"]
 
 
 def _decide(world: World, cap: str, decision: str) -> None:  # noqa: F811
     answer = world.as_(REVIEWER).post(f"/api/v1/trust-review/capabilities/{cap}/decision",
-                                      json={"decision": decision, "note": "reviewed"})
+                                      json={**APPROVAL_BODY, "decision": decision, "note": "reviewed"})
     assert answer.status_code == 200, answer.text
     world.clock.value += timedelta(seconds=1)
 

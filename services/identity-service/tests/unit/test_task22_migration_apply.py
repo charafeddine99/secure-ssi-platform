@@ -113,7 +113,7 @@ def test_trust_review_approval_activates_the_migrated_members() -> None:
 
     from app.application.services import organization_service as module
     from app.application.services.organization_service import OrganizationService
-    from tests.unit.test_organizations import REVIEWER
+    from tests.unit.test_organizations import REVIEWER, REVIEWER_2
 
     db = seeded()
     report = apply_plan(db, reviewed(db), write=True)
@@ -123,6 +123,9 @@ def test_trust_review_approval_activates_the_migrated_members() -> None:
     db[MEMBERSHIPS].insert_one({"_id": "mem_x", "organizationId": org, "userId": "u9", "roles": ["ORG_AUDITOR"],
                                 "status": "PENDING"})  # not from the plan: must stay pending
     service.decide_organization(REVIEWER, org, "APPROVE", entity_verified=True, entity_evidence="YÖK list entry 2026",
+                                representative_verified=True, representative_evidence="rectorate letter 2026/1",
+                                note="migrated")
+    service.decide_organization(REVIEWER_2, org, "APPROVE", entity_verified=True, entity_evidence="YÖK list entry 2026",
                                 representative_verified=True, representative_evidence="rectorate letter 2026/1",
                                 note="migrated")
     statuses = {m["userId"]: m["status"] for m in db[MEMBERSHIPS].find({"organizationId": org})}

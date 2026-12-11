@@ -105,8 +105,6 @@ services:
       IDENTITY_DUAL_CONTROL_REQUIRED: ${IDENTITY_DUAL_CONTROL_REQUIRED:-false}
       # Forced on in production-like environments whatever this value is.
       IDENTITY_FACTOR_BINDING_STEP_UP_REQUIRED: ${IDENTITY_FACTOR_BINDING_STEP_UP_REQUIRED:-false}
-      # Issuer and verifier operations act for approved organizations. Forced on in production-like environments.
-      IDENTITY_ORGANIZATION_AUTHORIZATION_ENFORCED: ${IDENTITY_ORGANIZATION_AUTHORIZATION_ENFORCED:-false}
       # Empty: off in development, always on in a production-like IDENTITY_ENVIRONMENT (SEC-03).
       IDENTITY_LOGIN_THROTTLE_ENABLED: ${IDENTITY_LOGIN_THROTTLE_ENABLED:-}
       IDENTITY_LOGIN_THROTTLE_MAX_FAILURES: ${IDENTITY_LOGIN_THROTTLE_MAX_FAILURES:-10}

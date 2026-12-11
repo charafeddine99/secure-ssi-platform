@@ -6,6 +6,7 @@ the server trusts.
 """
 
 import logging
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
@@ -29,10 +30,12 @@ from app.application.services.governance_trust_bridge import GovernanceTrustBrid
 from app.application.services.oid4vci_service import CREDENTIAL_PROFILE_METADATA
 from app.application.services.trust_registry_service import TrustRegistryService
 from app.application.services.organization_service import OrganizationService, SigningCheck
+from app.application.services.organization_verification_adapters import default_adapters
 from app.application.services.step_up_service import StepUpService
 from app.config.environment_policy import is_production_like
+from app.config.organization_verification_settings import organization_verification_validity
 from app.domain.auth import AuthenticatedPrincipal
-from app.domain.organization import OrganizationError
+from app.domain.organization import OrganizationError, organization_status
 from app.domain.permissions import Permission
 from app.domain.persistence import AuditEvent, AuditEventType
 from app.infrastructure.persistence.mappers import new_object_id
@@ -63,6 +66,7 @@ def get_organization_service(
     settings: Any = Depends(get_auth_settings),
     clock: Any = Depends(get_clock),
     signing_check: SigningCheck = Depends(get_issuer_signing_check),
+    registry: TrustRegistryService = Depends(get_trust_registry_service),
 ) -> OrganizationService:
     def record(event_type: str, subject: str, actor: str, metadata: dict[str, str]) -> None:
         now = datetime.now(UTC)
@@ -76,7 +80,10 @@ def get_organization_service(
     return OrganizationService(manager.database, clock=clock, record=record,
                                production=is_production_like(settings.environment),
                                signing_check=signing_check,
-                               supported_credential_types=frozenset(CREDENTIAL_PROFILE_METADATA))
+                               supported_credential_types=frozenset(CREDENTIAL_PROFILE_METADATA),
+                               verification_validity=organization_verification_validity(),
+                               # Expiry found on a read removes registry trust like a decision would.
+                               trust_hook=GovernanceTrustBridge(registry))
 
 
 # ------------------------------------------------------------------ response shapes
@@ -99,6 +106,10 @@ class OrganizationView(ApiModel):
     status: str
     requested_capabilities: list[str]
     created_at: datetime
+    verified_at: datetime | None = None
+    verification_expires_at: datetime | None = None
+    #: STEP 5: one reviewer approved; a second, different reviewer must approve before it is verified.
+    awaiting_second_approval: bool = False
 
 
 class MyOrganizationView(ApiModel):
@@ -143,6 +154,9 @@ class CapabilityView(ApiModel):
     redirect_uris: list[str] | None = None
     requested_claims: list[str] | None = None
     readiness: IssuerReadiness | None = None
+    authorizations: list[dict[str, str]] | None = None
+    data_protection: dict[str, Any] | None = None
+    requested_credential_types: list[str] | None = None
 
 
 class ReviewItem(ApiModel):
@@ -152,27 +166,31 @@ class ReviewItem(ApiModel):
     authority_evidence: str
     official_contact: str
     intended_use: str
-    # Manual checks for this organization type; nothing is queried automatically.
+    # Manual checks for this organization type in its jurisdiction, from the country adapter.
     entity_evidence_sources: list[str] = Field(default_factory=list)
     representative_evidence_sources: list[str] = Field(default_factory=list)
+    jurisdiction_adapter: str = "GENERIC"
+    first_approval_by: str | None = None  # who gave the first of the two approvals (STEP 5)
 
 
-def _sources(organization_type: str) -> dict[str, tuple[str, ...]]:
-    from app.domain.organization import EVIDENCE_SOURCES, OrganizationType
+_ADAPTERS = default_adapters()
 
-    try:
-        return EVIDENCE_SOURCES[OrganizationType(organization_type)]
-    except ValueError:
-        return EVIDENCE_SOURCES[OrganizationType.OTHER_INSTITUTION]
+
+def _sources(organization_type: str, jurisdiction: str | None) -> Mapping[str, tuple[str, ...]]:
+    return _ADAPTERS.resolve(jurisdiction).evidence_sources(organization_type)
 
 
 def _org(row: dict[str, Any]) -> OrganizationView:
     return OrganizationView(
         organization_id=row["_id"], legal_name=row["legalName"], organization_type=row["organizationType"],
         jurisdiction=row["jurisdiction"], registration_reference=row.get("registrationReference"),
-        official_domain=row.get("officialDomain"), website=row.get("website"), status=row["status"],
+        official_domain=row.get("officialDomain"), website=row.get("website"),
+        # Stored legacy values (ACTIVE) are shown with their lifecycle meaning (VERIFIED).
+        status=organization_status(row["status"]).value,
         requested_capabilities=row.get("application", {}).get("requestedCapabilities", []),
-        created_at=row["createdAt"])
+        created_at=row["createdAt"], verified_at=(row.get("verification") or {}).get("verifiedAt"),
+        verification_expires_at=(row.get("verification") or {}).get("validUntil"),
+        awaiting_second_approval=bool(row.get("pendingApproval")))
 
 
 def _mem(row: dict[str, Any]) -> MembershipView:
@@ -193,7 +211,9 @@ def _cap(row: dict[str, Any], service: OrganizationService | None = None) -> Cap
                           purpose=details.get("purpose", ""), issuer_did=details.get("issuerDid"),
                           client_id=details.get("clientId"), redirect_uris=details.get("redirectUris"),
                           requested_claims=details.get("requestedClaims"),
-                          readiness=IssuerReadiness.model_validate(readiness) if readiness else None)
+                          readiness=IssuerReadiness.model_validate(readiness) if readiness else None,
+                          authorizations=details.get("authorizations"), data_protection=details.get("dataProtection"),
+                          requested_credential_types=details.get("requestedCredentialTypes"))
 
 
 # ------------------------------------------------------------------ requests
@@ -210,6 +230,25 @@ class ApplicationRequest(ApiModel):
     authority_evidence: Text
     requested_capabilities: list[Literal["ISSUER", "VERIFIER"]] = Field(default_factory=list, max_length=2)
     intended_use: Text
+    #: False keeps the application as a DRAFT the applicant can still change and submit later.
+    submit: bool = True
+
+
+class DraftUpdate(ApiModel):
+    """Changes to a DRAFT application; fields left out stay as they are."""
+
+    legal_name: str | None = Field(default=None, min_length=2, max_length=300)
+    organization_type: Literal["UNIVERSITY", "GOVERNMENT", "COMPANY", "NONPROFIT", "CERTIFICATION_BODY",
+                               "OTHER_INSTITUTION"] | None = None
+    jurisdiction: str | None = Field(default=None, min_length=2, max_length=100)
+    registration_reference: str | None = Field(default=None, max_length=200)
+    official_domain: str | None = Field(default=None, max_length=253, pattern=r"^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+    website: str | None = Field(default=None, max_length=500, pattern=r"^https?://\S+$")
+    official_contact: str | None = Field(default=None, min_length=2, max_length=500)
+    applicant_title: str | None = Field(default=None, min_length=2, max_length=500)
+    authority_evidence: str | None = Field(default=None, min_length=2, max_length=500)
+    requested_capabilities: list[Literal["ISSUER", "VERIFIER"]] | None = Field(default=None, max_length=2)
+    intended_use: str | None = Field(default=None, min_length=2, max_length=500)
 
 
 class InviteRequest(ApiModel):
@@ -225,6 +264,23 @@ class RolesRequest(ApiModel):
     roles: list[str] = Field(min_length=1, max_length=6)
 
 
+class CredentialAuthorization(ApiModel):
+    """Why the issuer may issue one credential type, and where a reviewer can check it."""
+
+    credential_type: str = Field(min_length=1, max_length=100)
+    basis: Literal["ACCREDITATION", "STATUTORY_MANDATE", "LICENCE", "OWN_RECORDS"]
+    reference: str = Field(min_length=3, max_length=300)
+
+
+class DataProtectionStatement(ApiModel):
+    legal_basis: Literal["CONSENT", "CONTRACT", "LEGAL_OBLIGATION", "LEGITIMATE_INTEREST", "PUBLIC_TASK",
+                         "VITAL_INTEREST"]
+    retention_days: int = Field(ge=0, le=3650)
+    privacy_policy_url: str = Field(max_length=500, pattern=r"^https://\S+$")
+    controller_contact: str = Field(min_length=3, max_length=300)
+    scope: str = Field(min_length=10, max_length=1000)
+
+
 class CapabilityRequest(ApiModel):
     type: Literal["ISSUER", "VERIFIER"]
     credential_types: list[str] = Field(min_length=1, max_length=20)
@@ -233,6 +289,8 @@ class CapabilityRequest(ApiModel):
     client_id: str | None = Field(default=None, max_length=200)
     redirect_uris: list[str] | None = Field(default=None, max_length=10)
     requested_claims: list[str] | None = Field(default=None, max_length=30)
+    authorizations: list[CredentialAuthorization] | None = Field(default=None, max_length=20)
+    data_protection: DataProtectionStatement | None = None
 
 
 class OrganizationDecision(ApiModel):
@@ -247,6 +305,10 @@ class OrganizationDecision(ApiModel):
 class CapabilityDecision(ApiModel):
     decision: Literal["APPROVE", "REJECT", "SUSPEND", "REINSTATE", "REVOKE"]
     note: Text
+    # APPROVE only: the capability-specific checks (authorization per type, or data protection) were done.
+    authority_verified: bool = False
+    authority_evidence: str = Field(default="", max_length=1000)
+    approved_credential_types: list[str] | None = Field(default=None, max_length=20)
 
 
 Principal = Annotated[AuthenticatedPrincipal, Depends(get_current_principal)]
@@ -258,6 +320,22 @@ OrgId = Annotated[str, Path(pattern=_ORG)]
 @router.post("/organizations/applications", response_model=OrganizationView, status_code=201)
 def apply_for_organization(payload: ApplicationRequest, principal: Principal, service: Service) -> OrganizationView:
     return _org(service.apply(principal, **payload.model_dump(by_alias=False)))
+
+
+@router.patch("/organizations/applications/{organization_id}", response_model=OrganizationView)
+def update_draft_application(organization_id: OrgId, payload: DraftUpdate, principal: Principal,
+                             service: Service) -> OrganizationView:
+    return _org(service.update_draft(principal, organization_id, **payload.model_dump(exclude_unset=True, by_alias=False)))
+
+
+@router.post("/organizations/applications/{organization_id}/submit", response_model=OrganizationView)
+def submit_application(organization_id: OrgId, principal: Principal, service: Service) -> OrganizationView:
+    return _org(service.submit(principal, organization_id))
+
+
+@router.post("/organizations/{organization_id}/reverification", response_model=OrganizationView)
+def request_reverification(organization_id: OrgId, principal: Principal, service: Service) -> OrganizationView:
+    return _org(service.request_reverification(principal, organization_id))
 
 
 @router.get("/organizations/mine", response_model=list[MyOrganizationView])
@@ -319,9 +397,12 @@ def accept_invitation(payload: AcceptRequest, principal: Principal, service: Ser
 @router.post("/organizations/{organization_id}/capabilities", response_model=CapabilityView, status_code=201)
 def request_capability(organization_id: OrgId, payload: CapabilityRequest, principal: Principal,
                        service: Service) -> CapabilityView:
-    data = payload.model_dump(by_alias=False)
-    kind = data.pop("type")
-    return _cap(service.request_capability(principal, organization_id, kind, **data), service)
+    data = payload.model_dump(by_alias=True, exclude={"type"})
+    kind = payload.type
+    plain = payload.model_dump(by_alias=False, exclude={"type", "authorizations", "data_protection"})
+    return _cap(service.request_capability(principal, organization_id, kind, **plain,
+                                           authorizations=data.get("authorizations"),
+                                           data_protection=data.get("dataProtection")), service)
 
 
 @router.get("/organizations/{organization_id}/capabilities", response_model=list[CapabilityView])
@@ -335,15 +416,45 @@ Reviewer = Annotated[AuthenticatedPrincipal, Depends(require_permission(Permissi
 
 @router.get("/trust-review/organizations", response_model=list[ReviewItem])
 def organization_queue(reviewer: Reviewer, service: Service,
-                       state: Annotated[Literal["SUBMITTED", "ACTIVE", "REJECTED", "SUSPENDED", "REVOKED"],
-                                        Query(alias="status")] = "SUBMITTED") -> list[ReviewItem]:
+                       state: Annotated[Literal["DRAFT", "SUBMITTED", "PENDING_VERIFICATION", "PENDING_MANUAL_REVIEW",
+                                                "VERIFIED", "REJECTED", "SUSPENDED", "EXPIRED", "REVOKED",
+                                                "ACTIVE"],  # ACTIVE: the pre-lifecycle name of VERIFIED
+                                        Query(alias="status")] = "PENDING_MANUAL_REVIEW") -> list[ReviewItem]:
     return [ReviewItem(organization=_org(row), applicant_user_id=row["application"]["applicantUserId"],
                        applicant_title=row["application"]["applicantTitle"],
                        authority_evidence=row["application"]["authorityEvidence"],
                        official_contact=row["officialContact"], intended_use=row["application"]["intendedUse"],
-                       entity_evidence_sources=list(_sources(row["organizationType"])["entity"]),
-                       representative_evidence_sources=list(_sources(row["organizationType"])["representative"]))
-            for row in service.review_queue(state)]
+                       entity_evidence_sources=list(_sources(row["organizationType"], row.get("jurisdiction"))["entity"]),
+                       representative_evidence_sources=list(
+                           _sources(row["organizationType"], row.get("jurisdiction"))["representative"]),
+                       jurisdiction_adapter=_ADAPTERS.resolve(row.get("jurisdiction")).code,
+                       first_approval_by=(row.get("pendingApproval") or {}).get("reviewerId"))
+            for row in service.review_queue(organization_status(state).value)]
+
+
+class VerificationRecordView(ApiModel):
+    record_id: str
+    method: str
+    outcome: str
+    actor: str
+    detail: str
+    evidence: dict[str, Any]
+    valid_from: datetime | None
+    valid_until: datetime | None
+    created_at: datetime
+
+
+@router.get("/trust-review/organizations/{organization_id}/verifications",
+            response_model=list[VerificationRecordView])
+def verification_records(organization_id: OrgId, reviewer: Reviewer, service: Service,
+                         response: Response) -> list[VerificationRecordView]:
+    """Every automated check and review decision for one organization, oldest first (trust reviewers only)."""
+    response.headers["Cache-Control"] = "no-store"
+    return [VerificationRecordView(record_id=row["_id"], method=row["method"], outcome=row["outcome"],
+                                   actor=row["actor"], detail=row["detail"], evidence=row.get("evidence") or {},
+                                   valid_from=row.get("validFrom"), valid_until=row.get("validUntil"),
+                                   created_at=row["createdAt"])
+            for row in service.verification_records(organization_id)]
 
 
 @router.post("/trust-review/organizations/{organization_id}/decision", response_model=OrganizationView)
@@ -374,7 +485,10 @@ def decide_capability(capability_id: Annotated[str, Path(pattern=_CAP)], payload
                       ) -> CapabilityView:
     step_up.require(reviewer, step_up_token, action="trust-review.decide", resource=capability_id)
     return _cap(service.decide_capability(reviewer, capability_id, payload.decision, payload.note,
-                                          trust_hook=GovernanceTrustBridge(registry)), service)
+                                          trust_hook=GovernanceTrustBridge(registry),
+                                          authority_verified=payload.authority_verified,
+                                          authority_evidence=payload.authority_evidence,
+                                          approved_credential_types=payload.approved_credential_types), service)
 
 
 # ------------------------------------------------------------------ TASK 20: governance view of the registry
@@ -443,7 +557,7 @@ def governance_registry(
     answer = []
     for organization, capabilities in service.registry_entries():
         review = organization.get("review") or {}
-        sources = _sources(organization["organizationType"])
+        sources = _sources(organization["organizationType"], organization.get("jurisdiction"))
         issuers, verifiers = [], []
         for cap in capabilities:
             details = cap.get("details") or {}
@@ -463,7 +577,7 @@ def governance_registry(
         answer.append(RegistryOrganization(
             organization_id=organization["_id"], legal_name=organization["legalName"],
             organization_type=organization["organizationType"], jurisdiction=organization["jurisdiction"],
-            status=organization["status"],
+            status=organization_status(organization["status"]).value,
             evidence=EvidenceReference(
                 entity_sources=list(sources["entity"]), representative_sources=list(sources["representative"]),
                 entity_verified=bool(review.get("entityVerified")),

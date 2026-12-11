@@ -1,36 +1,30 @@
 """Public sign-up gives no organization or platform power; issuer/verifier come from organizations."""
 
-from types import SimpleNamespace
-
 import pytest
-from fastapi import HTTPException
+from pydantic import ValidationError
 
 from app.api.v1 import registration
-from app.api.v1.registration import RegisterRequest, _legacy_role_applications_enabled, register_account
+from app.api.v1.registration import RegisterRequest
 
 
-def settings(environment: str) -> SimpleNamespace:
-    return SimpleNamespace(environment=environment, user_provider="mongodb")
+@pytest.mark.parametrize("role", ["issuer", "verifier", "trust_reviewer", "platform_auditor"])
+def test_sign_up_accepts_no_role_but_holder_and_invited_admin(role: str) -> None:
+    # Refused by the schema in every environment, so the request never reaches account creation.
+    with pytest.raises(ValidationError):
+        RegisterRequest(email="new@example.test", display_name="New Person",
+                        password="long-enough-passphrase-2026", role=role)
 
 
-def test_legacy_role_applications_default_by_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("IDENTITY_LEGACY_ROLE_APPLICATIONS_ENABLED", raising=False)
-    assert _legacy_role_applications_enabled(settings("development")) is True
-    assert _legacy_role_applications_enabled(settings("production")) is False
-    monkeypatch.setenv("IDENTITY_LEGACY_ROLE_APPLICATIONS_ENABLED", "false")
-    assert _legacy_role_applications_enabled(settings("development")) is False
+def test_the_old_organization_fields_are_gone() -> None:
+    with pytest.raises(ValidationError):
+        RegisterRequest(email="new@example.test", display_name="New Person", password="long-enough-passphrase-2026",
+                        organization="Example Org", purpose="Issue things")
 
 
-@pytest.mark.parametrize("role", ["issuer", "verifier"])
-def test_issuer_and_verifier_sign_up_is_refused_when_off(monkeypatch: pytest.MonkeyPatch, role: str) -> None:
-    monkeypatch.setenv("IDENTITY_LEGACY_ROLE_APPLICATIONS_ENABLED", "false")
-    monkeypatch.setenv("IDENTITY_SELF_REGISTRATION_ENABLED", "true")
-    payload = RegisterRequest(email="new@example.test", display_name="New Person", password="long-enough-passphrase-2026",
-                              role=role, organization="Example Org", purpose="Issue things")
-    with pytest.raises(HTTPException) as refused:
-        register_account(payload, settings=settings("production"), users=None, hasher=None, manager=None, audit_events=None)
-    assert refused.value.status_code == 403
-    assert "Organizations" in refused.value.detail
+def test_the_legacy_switch_and_onboarding_queue_are_gone() -> None:
+    assert not hasattr(registration, "_legacy_role_applications_enabled")
+    assert not hasattr(registration, "ONBOARDING_COLLECTION")
+    assert set(registration._MESSAGES) == set(registration._CONFIRM_MESSAGES) == {"holder", "admin"}
 
 
 def test_admin_still_needs_an_invitation() -> None:

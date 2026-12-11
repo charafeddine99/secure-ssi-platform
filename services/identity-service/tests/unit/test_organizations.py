@@ -17,6 +17,7 @@ from app.domain.organization import OrganizationForbiddenError, OrganizationStat
 from app.domain.permissions import Role, permissions_for_roles
 from app.infrastructure.persistence.memory_db import MemoryDatabase
 from app.main import app
+from tests.support.capability_evidence import APPROVAL_BODY, DATA_PROTECTION, authorizations
 
 
 class Clock:
@@ -38,6 +39,7 @@ ALICE = person("a" * 24, "alice@uni.example")
 BOB = person("b" * 24, "bob@uni.example")
 CAROL = person("c" * 24, "carol@corp.example")
 REVIEWER = person("d" * 24, "reviewer@platform.example", Role.ADMIN)
+REVIEWER_2 = person("9" * 24, "second-reviewer@platform.example", Role.ADMIN)  # STEP 5: two approvals
 MALLORY = person("e" * 24, "mallory@elsewhere.example")
 
 APPLICATION = {
@@ -79,6 +81,7 @@ class World:
         assert created.status_code == 201, created.text
         org = created.json()["organizationId"]
         assert self.as_(REVIEWER).post(f"/api/v1/trust-review/organizations/{org}/decision", json=APPROVE).status_code == 200
+        assert self.as_(REVIEWER_2).post(f"/api/v1/trust-review/organizations/{org}/decision", json=APPROVE).status_code == 200
         return org
 
     def invite_and_join(self, org: str, admin: AuthenticatedPrincipal, member: AuthenticatedPrincipal, roles: list[str]) -> str:
@@ -98,7 +101,7 @@ def world():
 
 def test_application_waits_for_review_and_gives_no_power_meanwhile(world: World) -> None:
     created = world.as_(ALICE).post("/api/v1/organizations/applications", json=APPLICATION)
-    assert created.status_code == 201 and created.json()["status"] == "SUBMITTED"
+    assert created.status_code == 201 and created.json()["status"] == "PENDING_MANUAL_REVIEW"  # STEP 2: no automated source, so a reviewer decides
     org = created.json()["organizationId"]
     mine = world.as_(ALICE).get("/api/v1/organizations/mine").json()
     assert mine[0]["membership"]["status"] == "PENDING" and mine[0]["membership"]["roles"] == ["ORG_ADMIN"]
@@ -112,7 +115,9 @@ def test_approval_needs_both_entity_and_representative_checks(world: World) -> N
     half = world.as_(REVIEWER).post(f"/api/v1/trust-review/organizations/{org}/decision",
                                     json={**APPROVE, "representativeVerified": False})
     assert half.status_code == 409 and half.json()["error"]["code"] == "ORGANIZATION_STATE_CONFLICT"
-    assert world.as_(REVIEWER).post(f"/api/v1/trust-review/organizations/{org}/decision", json=APPROVE).json()["status"] == "ACTIVE"
+    first = world.as_(REVIEWER).post(f"/api/v1/trust-review/organizations/{org}/decision", json=APPROVE).json()
+    assert first["status"] == "PENDING_MANUAL_REVIEW" and first["awaitingSecondApproval"] is True  # STEP 5
+    assert world.as_(REVIEWER_2).post(f"/api/v1/trust-review/organizations/{org}/decision", json=APPROVE).json()["status"] == "VERIFIED"
     assert world.as_(ALICE).get("/api/v1/organizations/mine").json()[0]["membership"]["status"] == "ACTIVE"
     assert ("ORGANIZATION_DECIDED", org) in world.events
 
@@ -184,15 +189,15 @@ def test_last_administrator_stays(world: World) -> None:
 def test_capabilities_are_approved_by_the_platform_not_by_the_organization(world: World) -> None:
     org = world.active_org()
     requested = world.as_(ALICE).post(f"/api/v1/organizations/{org}/capabilities", json={
-        "type": "ISSUER", "credentialTypes": ["UniversityDegree"], "purpose": "Diplomas for graduates",
+        "type": "ISSUER", "credentialTypes": ["UniversityDegree"], "authorizations": authorizations(["UniversityDegree"]), "purpose": "Diplomas for graduates",
         "issuerDid": "did:web:uni.example"})
     assert requested.status_code == 201 and requested.json()["status"] == "PENDING"
     cap = requested.json()["capabilityId"]
-    assert world.as_(ALICE).post(f"/api/v1/trust-review/capabilities/{cap}/decision", json={"decision": "APPROVE", "note": "self"}).status_code == 403
+    assert world.as_(ALICE).post(f"/api/v1/trust-review/capabilities/{cap}/decision", json={**APPROVAL_BODY, "decision": "APPROVE", "note": "self"}).status_code == 403
     world.invite_and_join(org, ALICE, BOB, ["ISSUER_OPERATOR"])
     with pytest.raises(OrganizationStateError):  # issuing needs an ACTIVE issuer capability
         world.service.access(BOB, org, OrgPermission.CREDENTIAL_ISSUE)
-    assert world.as_(REVIEWER).post(f"/api/v1/trust-review/capabilities/{cap}/decision", json={"decision": "APPROVE", "note": "ok"}).json()["status"] == "ACTIVE"
+    assert world.as_(REVIEWER).post(f"/api/v1/trust-review/capabilities/{cap}/decision", json={**APPROVAL_BODY, "decision": "APPROVE", "note": "ok"}).json()["status"] == "ACTIVE"
     world.service.access(BOB, org, OrgPermission.CREDENTIAL_ISSUE)
     with pytest.raises(OrganizationForbiddenError):  # an issuer operator's role does not include verifying
         world.service.access(BOB, org, OrgPermission.PRESENTATION_VERIFY)
@@ -208,8 +213,8 @@ def test_member_and_admin_of_a_reviewed_organization_cannot_review_it(world: Wor
     world.service._db["organization_memberships"].insert_one({
         "_id": "mem_legacy", "organizationId": org, "userId": staff_reviewer.id, "roles": ["ORG_AUDITOR"], "status": "ACTIVE"})
     cap = world.as_(ALICE).post(f"/api/v1/organizations/{org}/capabilities", json={
-        "type": "ISSUER", "credentialTypes": ["UniversityDegree"], "purpose": "Diplomas"}).json()["capabilityId"]
-    assert world.as_(staff_reviewer).post(f"/api/v1/trust-review/capabilities/{cap}/decision", json={"decision": "APPROVE", "note": "staff"}).status_code == 403
+        "type": "ISSUER", "credentialTypes": ["UniversityDegree"], "authorizations": authorizations(["UniversityDegree"]), "purpose": "Diplomas"}).json()["capabilityId"]
+    assert world.as_(staff_reviewer).post(f"/api/v1/trust-review/capabilities/{cap}/decision", json={**APPROVAL_BODY, "decision": "APPROVE", "note": "staff"}).status_code == 403
 
 
 def test_suspension_stops_actions_but_keeps_reading(world: World) -> None:
@@ -219,7 +224,7 @@ def test_suspension_stops_actions_but_keeps_reading(world: World) -> None:
     assert world.as_(ALICE).get(f"/api/v1/organizations/{org}").status_code == 200
     assert world.as_(ALICE).post(f"/api/v1/organizations/{org}/invitations", json={"email": "bob@uni.example", "roles": ["ORG_AUDITOR"]}).status_code == 409
     assert world.as_(ALICE).post(f"/api/v1/organizations/{org}/capabilities", json={
-        "type": "ISSUER", "credentialTypes": ["UniversityDegree"], "purpose": "Diplomas"}).status_code == 409
+        "type": "ISSUER", "credentialTypes": ["UniversityDegree"], "authorizations": authorizations(["UniversityDegree"]), "purpose": "Diplomas"}).status_code == 409
 
 
 def test_removed_membership_loses_access_at_once(world: World) -> None:
@@ -243,7 +248,7 @@ def test_roles_in_two_organizations_do_not_mix(world: World) -> None:
 
 def test_verifier_redirect_uris_must_be_exact(world: World) -> None:
     org = world.active_org()
-    body = {"type": "VERIFIER", "credentialTypes": ["UniversityDegree"], "purpose": "Check degrees", "clientId": "verifier.uni.example"}
+    body = {"type": "VERIFIER", "credentialTypes": ["UniversityDegree"], "dataProtection": DATA_PROTECTION, "purpose": "Check degrees", "clientId": "verifier.uni.example"}
     for bad in (["https://uni.example/*"], ["https://uni.example/cb#x"], ["not-a-uri"], []):
         assert world.as_(ALICE).post(f"/api/v1/organizations/{org}/capabilities", json={**body, "redirectUris": bad}).status_code == 409
     ok = world.as_(ALICE).post(f"/api/v1/organizations/{org}/capabilities", json={**body, "redirectUris": ["https://uni.example/callback"]})

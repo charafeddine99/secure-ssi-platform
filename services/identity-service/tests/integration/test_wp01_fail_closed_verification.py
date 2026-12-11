@@ -25,6 +25,8 @@ from app.main import app
 from app.infrastructure.fixtures.signed_credentials import build_local_proof_service
 from app.domain.oid4vp import VerificationSessionStatus
 
+pytestmark = pytest.mark.usefixtures("legacy_accounts_migrated_to_organizations")
+
 client = TestClient(app)
 
 PASSWORDS = {

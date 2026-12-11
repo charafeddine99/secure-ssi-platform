@@ -32,7 +32,7 @@ const check = (condition: boolean, message: string): void => {
 
 const UNI = "org_uniAAAAAAAAAA";
 const CORP = "org_corpBBBBBBBBB";
-const org = (id: string, status: Organization["status"] = "ACTIVE"): Organization => ({
+const org = (id: string, status: Organization["status"] = "VERIFIED"): Organization => ({
   organizationId: id, legalName: id === UNI ? "Example University" : "Example Corp", organizationType: "UNIVERSITY",
   jurisdiction: "TR", registrationReference: null, officialDomain: null, website: null, status,
   requestedCapabilities: [], createdAt: "2026-11-29T00:00:00Z",
@@ -59,7 +59,7 @@ try {
   check(grantsFor(org(UNI), member(["ORG_AUDITOR"]), both) === null, "an auditor gets none");
   check(grantsFor(org(UNI), member(["ISSUER_MANAGER"]), [cap(UNI, "ISSUER", "PENDING")]) === null, "a pending capability grants nothing");
   check(grantsFor(org(UNI), member(["ISSUER_MANAGER"]), [cap(CORP, "ISSUER")]) === null, "another organization's capability grants nothing");
-  for (const status of ["SUBMITTED", "REJECTED", "SUSPENDED", "REVOKED"] as const) {
+  for (const status of ["DRAFT", "SUBMITTED", "PENDING_VERIFICATION", "PENDING_MANUAL_REVIEW", "REJECTED", "SUSPENDED", "EXPIRED", "REVOKED"] as const) {
     check(grantsFor(org(UNI, status), member(["ISSUER_MANAGER"]), both) === null, `a ${status} organization grants nothing`);
   }
   check(grantsFor(org(UNI), member(["ISSUER_MANAGER"], "PENDING"), both) === null, "a pending membership grants nothing");

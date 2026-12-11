@@ -66,6 +66,8 @@ from app.services.credential_validator import CredentialProfileValidator
 from app.services.did_resolver import CompositeDidResolver, DidKeyResolver
 from tests.support.fake_mongo import FakeCollection
 
+pytestmark = pytest.mark.usefixtures("legacy_accounts_migrated_to_organizations")
+
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
 PASSWORDS = {

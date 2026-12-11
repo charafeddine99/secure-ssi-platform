@@ -1,8 +1,8 @@
 """Verifier operations under organization enforcement, through the HTTP routes (offline).
 
 OID4VP requests and presentation challenges belong to the organization: every member allowed to verify sees
-them, nobody else does. The global verifier account role grants nothing while enforcement is on; personal
-holder features are unaffected; legacy mode keeps the per-account behaviour.
+them, nobody else does. The global verifier account role grants nothing, in every environment; personal
+holder features are unaffected; there is no legacy mode.
 """
 
 from collections.abc import Iterator
@@ -12,7 +12,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.v1.dependencies import get_current_principal
-from app.api.v1.org_scope import get_organization_enforcement
 from app.api.v1.organizations import get_organization_service
 from app.application.services.organization_service import CAPABILITIES, MEMBERSHIPS, ORGANIZATIONS
 from app.domain.auth import AuthenticatedPrincipal
@@ -42,10 +41,8 @@ class Enforced:
         self.platform.join(ALICE, self.uni, UNI_ISSUER, ["ISSUER_MANAGER"])
         self.platform.join(CAROL, self.corp, DAVE, ["VERIFIER_MANAGER"])
         self.who: AuthenticatedPrincipal = BOB
-        self.enforced = True
         app.dependency_overrides.update({
             get_organization_service: lambda: self.platform.service,
-            get_organization_enforcement: lambda: self.enforced,
             get_current_principal: lambda: self.who,
         })
         self.client = TestClient(app, raise_server_exceptions=False)
@@ -152,17 +149,13 @@ def test_presentation_verification_needs_the_organization(world: Enforced) -> No
     assert world.as_(BOB).post("/api/v1/presentations/verify", json=body).status_code == 409
 
 
-# ------------------------------------------------------------------ personal features and legacy mode
+# ------------------------------------------------------------------ personal features; no legacy mode
 def test_personal_holder_features_do_not_need_an_organization(world: Enforced) -> None:
     holder = person("9" * 24, "holder@example.test")
     assert world.as_(holder).get("/api/v1/oid4vci/offers").status_code == 200
     assert world.as_(holder).get("/api/v1/organizations/mine").status_code == 200
 
 
-def test_legacy_mode_keeps_the_account_scope(world: Enforced) -> None:
-    world.enforced = False
-    made = world.as_(LEGACY_VERIFIER).post("/api/v1/oid4vp/requests", json=REQUEST)
-    assert made.status_code == 201, made.text
-    assert made.json()["sessionId"] in session_ids(world.as_(LEGACY_VERIFIER).get("/api/v1/oid4vp/requests"))
-    # An organization role alone carries no global verifier permission in legacy mode.
-    assert world.as_(BOB).post("/api/v1/oid4vp/requests", json=REQUEST).status_code == 403
+def test_a_global_verifier_role_alone_requests_nothing(world: Enforced) -> None:
+    refused = world.as_(LEGACY_VERIFIER).post("/api/v1/oid4vp/requests", json=REQUEST)
+    assert refused.status_code == 403 and code(refused) == "ORGANIZATION_PERMISSION_DENIED"

@@ -33,6 +33,8 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 
+pytestmark = pytest.mark.usefixtures("legacy_accounts_migrated_to_organizations")
+
 PASSWORDS = {
     "admin": "Admin-Prototype-2026!",
     "issuer": "Issuer-Prototype-2026!",

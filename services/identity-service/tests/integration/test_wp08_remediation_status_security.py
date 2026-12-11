@@ -61,6 +61,8 @@ from app.services.did_document_validator import (
 )
 from app.services.did_resolver import CompositeDidResolver
 
+pytestmark = pytest.mark.usefixtures("legacy_accounts_migrated_to_organizations")
+
 client = TestClient(app)
 
 

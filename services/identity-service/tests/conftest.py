@@ -82,3 +82,36 @@ def test_did_resolver(monkeypatch: pytest.MonkeyPatch) -> Generator[Any, None, N
     )
     monkeypatch.setattr(dependencies, "_DID_RESOLVER", fake_resolver)
     yield fake_resolver
+
+
+# Credential types and claim names the older verifier tests ask for. Deliberately unknown types
+# (MadeUpCredential, UnknownCredential, ...) are left out, so those tests still see a refusal.
+_MIGRATED_TYPES = (
+    "VerifiableCredential", "UniversityDegreeCredential", "UniversityAffiliationCredential", "DegreeCredential",
+    "TranscriptCredential", "LawDegreeCredential", "BarAdmissionCredential", "MedicalDoctorCredential",
+    "QualifiedElectronicAttestationCredential", "IdentityVerificationCredential", "NationalIdCredential",
+    "NationalIdentityCredential", "PassportCredential", "DriverLicenseCredential", "DrivingLicenseCredential",
+    "ResidenceCredential", "HealthCredential", "HealthCertificateCredential", "BankKycCredential",
+    "TestCredential", "StrictGovernmentIdCredential",
+)
+_MIGRATED_CLAIMS = (
+    "degree", "programCode", "graduationYear", "affiliation", "name", "givenName", "familyName", "given_name",
+    "family_name", "birthDate", "birthdate", "country", "doc_number", "id_number", "nationality", "address",
+    "Sertifika Sahibi", "Unvan", "Yetki Kapsami", "TC Kimlik No", "a", "b", "nested",
+    "national_identifier", "special_honors_award",
+)
+
+
+@pytest.fixture
+def legacy_accounts_migrated_to_organizations(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Opt-in (``pytestmark``) for older tests whose issuer/verifier principals carry only a global role.
+
+    See ``tests/support/organization_backing.py``: each such principal gets, through the real review flow, the
+    approved organization, membership and capability the migration plan would give it. Authorization itself
+    is unchanged and still runs in full.
+    """
+    from app.application.services.organization_service import OrganizationService
+    from tests.support.organization_backing import migrating_acting_scope
+
+    monkeypatch.setattr(OrganizationService, "acting_scope", migrating_acting_scope(
+        OrganizationService.acting_scope, credential_types=_MIGRATED_TYPES, claims=_MIGRATED_CLAIMS))

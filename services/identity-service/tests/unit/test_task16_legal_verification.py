@@ -6,7 +6,8 @@ import pytest
 
 from app.domain.organization import EVIDENCE_SOURCES, MINIMUM_EVIDENCE_LENGTH, OrganizationType
 from app.main import app
-from tests.unit.test_organizations import ALICE, APPLICATION, APPROVE, REVIEWER, World
+from tests.unit.test_organizations import ALICE, APPLICATION, APPROVE, REVIEWER, REVIEWER_2, World
+from tests.support.capability_evidence import authorizations
 
 
 @pytest.fixture
@@ -38,8 +39,9 @@ def test_approval_needs_real_evidence_for_each_check(world: World, field: str) -
     thin = world.as_(REVIEWER).post(f"/api/v1/trust-review/organizations/{org}/decision",
                                     json={**APPROVE, field: "x" * (MINIMUM_EVIDENCE_LENGTH - 1)})
     assert thin.status_code == 409 and thin.json()["error"]["code"] == "ORGANIZATION_STATE_CONFLICT"
-    assert world.as_(ALICE).get("/api/v1/organizations/mine").json()[0]["organization"]["status"] == "SUBMITTED"
-    assert world.as_(REVIEWER).post(f"/api/v1/trust-review/organizations/{org}/decision", json=APPROVE).json()["status"] == "ACTIVE"
+    assert world.as_(ALICE).get("/api/v1/organizations/mine").json()[0]["organization"]["status"] == "PENDING_MANUAL_REVIEW"
+    world.as_(REVIEWER).post(f"/api/v1/trust-review/organizations/{org}/decision", json=APPROVE)
+    assert world.as_(REVIEWER_2).post(f"/api/v1/trust-review/organizations/{org}/decision", json=APPROVE).json()["status"] == "VERIFIED"
 
 
 def test_rejection_does_not_need_evidence(world: World) -> None:
@@ -53,7 +55,7 @@ def test_rejection_does_not_need_evidence(world: World) -> None:
 def test_organization_and_capability_status_stay_separate(world: World) -> None:
     org = world.active_org()
     cap = world.as_(ALICE).post(f"/api/v1/organizations/{org}/capabilities", json={
-        "type": "ISSUER", "credentialTypes": ["UniversityDegree"], "purpose": "Diplomas",
+        "type": "ISSUER", "credentialTypes": ["UniversityDegree"], "authorizations": authorizations(["UniversityDegree"]), "purpose": "Diplomas",
         "issuerDid": "did:web:uni.example"}).json()
     assert cap["status"] == "PENDING"
     world.as_(REVIEWER).post(f"/api/v1/trust-review/organizations/{org}/decision", json={**APPROVE, "decision": "SUSPEND"})

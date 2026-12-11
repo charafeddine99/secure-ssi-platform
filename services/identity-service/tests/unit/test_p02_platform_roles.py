@@ -113,7 +113,13 @@ def test_trust_reviewer_reviews_but_cannot_administer(world: World) -> None:
     decided = world.as_(reviewer).post(f"/api/v1/trust-review/organizations/{org}/decision", json={
         "decision": "APPROVE", "entityVerified": True, "entityEvidence": "Official list",
         "representativeVerified": True, "representativeEvidence": "Signed letter of authority", "note": "ok"})
-    assert decided.status_code == 200 and decided.json()["status"] == "ACTIVE"
+    # STEP 5: the first approval is recorded; a second, different reviewer makes it verified.
+    assert decided.status_code == 200 and decided.json()["status"] == "PENDING_MANUAL_REVIEW"
+    second = person("6" * 24, "reviewer2@platform.example", Role.TRUST_REVIEWER)
+    decided = world.as_(second).post(f"/api/v1/trust-review/organizations/{org}/decision", json={
+        "decision": "APPROVE", "entityVerified": True, "entityEvidence": "Official list",
+        "representativeVerified": True, "representativeEvidence": "Signed letter of authority", "note": "ok"})
+    assert decided.status_code == 200 and decided.json()["status"] == "VERIFIED"
     assert ("ORGANIZATION_DECIDED", org) in world.events  # critical approvals are audited
     assert world.as_(reviewer).get("/api/v1/admin/users").status_code == 403
     assert world.as_(reviewer).post("/api/v1/admin/invitations", json={"email": "x@platform.example"}).status_code == 403
@@ -138,6 +144,7 @@ def test_platform_staff_cannot_apply_for_or_join_an_organization(world: World, r
 
 def _invite(database: MemoryDatabase, email: str, code: str, role: str | None) -> None:
     document = {"_id": sha256(code.encode()).hexdigest(), "email": email, "invitedBy": "x" * 24,
+                "approvedBy": "y" * 24,  # STEP 5: a second administrator approved it
                 "expiresAt": datetime.now(UTC) + timedelta(days=1), "usedAt": None, "createdAt": datetime.now(UTC)}
     if role is not None:
         document["role"] = role

@@ -55,16 +55,22 @@ export async function fetchPublicTrustedIssuers(signal?: AbortSignal): Promise<T
   return (body as unknown[]).map(parseTrustRecord);
 }
 
+/** STEP 6: a second administrator's one-time approval (dual control) for a hand-written registry record. */
+export interface DualControlApproval { operationId: string; token: string }
+
 export async function registerTrustedIssuer(payload: {
   issuerDid: string;
   organizationName: string;
   permittedCredentialTypes: string[];
   validDays: number;
-}, stepUpToken: string | null): Promise<TrustRecord> {
+}, stepUpToken: string | null, approval?: DualControlApproval): Promise<TrustRecord> {
+  const dual: Record<string, string> = approval?.operationId && approval.token
+    ? { "X-Dual-Control-Operation": approval.operationId, "X-Dual-Control-Token": approval.token }
+    : {};
   return parseTrustRecord(await apiRequest<unknown>("/api/v1/identity/trust-registry/issuers", {
     method: "POST",
     body: { ...payload, roles: ["issuer"] },
-    headers: stepUpHeaders(stepUpToken),
+    headers: { ...stepUpHeaders(stepUpToken), ...dual },
   }));
 }
 

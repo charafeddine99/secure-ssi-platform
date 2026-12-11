@@ -17,7 +17,8 @@ from app.domain.auth import AuthenticatedPrincipal
 from app.domain.permissions import Permission
 from app.domain.permissions import Role
 from app.domain.exceptions import PermissionDeniedError
-from app.api.v1.org_scope import VerifierScope, verifier_scope
+from app.api.v1.org_scope import VerifierResolver, VerifierScope, get_verifier_resolver, verifier_scope
+from app.domain.organization import OrganizationError
 from app.schemas.credential_api import ApiErrorResponse
 from app.schemas.presentation_api import (
     PresentationCreateRequest,
@@ -122,7 +123,7 @@ def create_presentation(
 def verify_presentation(
     payload: PresentationVerifyRequest,
     request: Request,
-    scope: VerifierScope = Depends(verifier_scope(Permission.PRESENTATIONS_VERIFY)),
+    scope: VerifierScope = Depends(verifier_scope()),
     service: VerifierPresentationService = Depends(
         get_verifier_presentation_service
     ),
@@ -158,12 +159,18 @@ def get_presentation(
     principal: AuthenticatedPrincipal = Depends(
         require_permission(Permission.PRESENTATIONS_READ)
     ),
+    resolver: VerifierResolver = Depends(get_verifier_resolver),
     service: HolderPresentationService = Depends(
         get_holder_presentation_service
     ),
 ) -> PresentationResponse:
+    # A verifier reads presentations made for its organization's challenges; a holder reads its own.
+    try:
+        owner_id: str | None = resolver.resolve().owner_id
+    except OrganizationError:
+        owner_id = None
     return PresentationResponse.from_domain(
-        service.get(presentation_id, actor_id=principal.id)
+        service.get(presentation_id, actor_id=principal.id, owner_id=owner_id)
     )
 
 

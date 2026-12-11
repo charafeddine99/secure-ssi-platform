@@ -47,7 +47,7 @@ export const OrganizationWorkspaceProvider: React.FC<{ children: React.ReactNode
     setStatus("loading");
     try {
       const mine = (await listMyOrganizations()).filter(
-        (row) => row.organization.status === "ACTIVE" && row.membership.status === "ACTIVE",
+        (row) => row.organization.status === "VERIFIED" && row.membership.status === "ACTIVE",
       );
       const rows = await Promise.all(mine.map(async (row) => ({
         ...row, capabilities: await listCapabilities(row.organization.organizationId),

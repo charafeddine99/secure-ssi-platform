@@ -31,7 +31,7 @@ export function grantsFor(
   membership: Membership,
   capabilities: readonly Capability[],
 ): OrganizationGrant | null {
-  if (organization.status !== "ACTIVE" || membership.status !== "ACTIVE") return null;
+  if (organization.status !== "VERIFIED" || membership.status !== "ACTIVE") return null;
   const active = (type: Capability["type"]) =>
     capabilities.find((c) => c.organizationId === organization.organizationId && c.type === type && c.status === "ACTIVE");
   const issuer = active("ISSUER");

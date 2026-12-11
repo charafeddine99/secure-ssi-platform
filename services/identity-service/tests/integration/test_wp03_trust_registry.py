@@ -26,6 +26,8 @@ from app.api.v1.dependencies import (
     get_verification_session_repository,
 )
 
+pytestmark = pytest.mark.usefixtures("legacy_accounts_migrated_to_organizations")
+
 client = TestClient(app)
 
 PASSWORDS = {

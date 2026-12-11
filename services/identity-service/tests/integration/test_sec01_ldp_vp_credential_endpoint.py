@@ -18,6 +18,9 @@ from fastapi.testclient import TestClient
 from app.infrastructure.crypto.jcs_canonicalizer import JcsCanonicalizer
 from app.infrastructure.crypto.multibase import encode_base58_btc
 from app.main import app
+import pytest
+
+pytestmark = pytest.mark.usefixtures("legacy_accounts_migrated_to_organizations")
 
 client = TestClient(app)
 ISSUER_PASSWORD = "Issuer-Prototype-2026!"

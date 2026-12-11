@@ -18,6 +18,9 @@ from tests.integration.test_credential_api import (  # noqa: F401  (client is a 
     load_json,
     sign,
 )
+import pytest
+
+pytestmark = pytest.mark.usefixtures("legacy_accounts_migrated_to_organizations")
 
 
 def validate(client: TestClient, credential: dict) -> dict:

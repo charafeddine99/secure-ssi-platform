@@ -14,6 +14,8 @@ from app.api.v1 import oid4vp as oid4vp_routes
 from app.domain.request_object import RequestObjectSigner, verify_request_object
 from app.main import app
 
+pytestmark = pytest.mark.usefixtures("legacy_accounts_migrated_to_organizations")
+
 client = TestClient(app)
 PASSWORDS = {"holder": "Holder-Prototype-2026!", "verifier": "Verifier-Prototype-2026!"}
 

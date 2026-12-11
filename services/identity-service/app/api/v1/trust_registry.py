@@ -5,11 +5,16 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 
 from app.api.v1.dependencies import (
+    get_dual_control_service,
     get_step_up_service,
+    get_step_up_settings,
     get_trust_registry_service,
     require_permission,
 )
+from app.application.services.dual_control_service import TRUST_REGISTRY_DIRECT_WRITE, DualControlService
+from app.application.services.governance_trust_bridge import GOVERNANCE_SOURCE
 from app.application.services.step_up_service import StepUpService
+from app.config.step_up_settings import StepUpSettings
 from app.application.services.trust_registry_service import TrustRegistryService
 from app.domain.auth import AuthenticatedPrincipal
 from app.domain.permissions import Permission
@@ -25,6 +30,25 @@ from app.schemas.trust_registry_api import (
 )
 
 router = APIRouter(prefix="/trust-registry", tags=["trust-registry"])
+
+# STEP 6: the normal way into the registry is an organization that two reviewers verified and whose capability
+# was approved with evidence; the governance bridge writes those records. Writing a record here by hand is a
+# break-glass path: it needs a second administrator (dual control) wherever dual control is on (always in
+# production-like environments), it is marked as such, and it can never create or change a record that the
+# organization lifecycle owns. Suspending and revoking only lower trust and stay single-person actions.
+
+
+def _break_glass(
+    settings: StepUpSettings, dual_control: DualControlService, operation: str | None, token: str | None,
+    target: str,
+) -> dict[str, object]:
+    if settings.dual_control_required:
+        dual_control.consume(operation, token, operation_type=TRUST_REGISTRY_DIRECT_WRITE, target=target)
+    return {"breakGlass": True, "dualControlOperation": operation if settings.dual_control_required else None}
+
+
+def _governance_owned(source: str | None) -> bool:
+    return (source or "").strip().upper() == GOVERNANCE_SOURCE
 
 
 def _to_response(record: TrustRecord) -> TrustRecordResponse:
@@ -103,8 +127,16 @@ def register_trusted_issuer(
     service: TrustRegistryService = Depends(get_trust_registry_service),
     step_up_token: Annotated[str | None, Header(alias="X-Step-Up-Token")] = None,
     step_up: StepUpService = Depends(get_step_up_service),
+    dual_operation: Annotated[str | None, Header(alias="X-Dual-Control-Operation")] = None,
+    dual_token: Annotated[str | None, Header(alias="X-Dual-Control-Token")] = None,
+    dual_control: DualControlService = Depends(get_dual_control_service),
+    settings: StepUpSettings = Depends(get_step_up_settings),
 ) -> TrustRecordResponse:
     step_up.require(principal, step_up_token, action="trust.registry.write", resource=payload.issuer_did)
+    if _governance_owned(payload.trust_source):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Records from organization verification cannot be written by hand.")
+    marker = _break_glass(settings, dual_control, dual_operation, dual_token, payload.issuer_did)
     roles = tuple(TrustRole(r) for r in payload.roles if r in TrustRole._value2member_map_)
     now = datetime.now(UTC)
     v_until = now + timedelta(days=payload.valid_days)
@@ -119,7 +151,7 @@ def register_trusted_issuer(
             valid_until=v_until,
             trust_source=payload.trust_source,
             trust_anchor=payload.trust_anchor,
-            audit_metadata={"notes": payload.notes} if payload.notes else None,
+            audit_metadata={**marker, **({"notes": payload.notes} if payload.notes else {})},
         )
         return _to_response(record)
     except DuplicateEntityError as error:
@@ -149,8 +181,17 @@ def update_trust_record(
     service: TrustRegistryService = Depends(get_trust_registry_service),
     step_up_token: Annotated[str | None, Header(alias="X-Step-Up-Token")] = None,
     step_up: StepUpService = Depends(get_step_up_service),
+    dual_operation: Annotated[str | None, Header(alias="X-Dual-Control-Operation")] = None,
+    dual_token: Annotated[str | None, Header(alias="X-Dual-Control-Token")] = None,
+    dual_control: DualControlService = Depends(get_dual_control_service),
+    settings: StepUpSettings = Depends(get_step_up_settings),
 ) -> TrustRecordResponse:
     step_up.require(principal, step_up_token, action="trust.registry.write", resource=record_id)
+    existing = service.get_trust_record_by_id(record_id)
+    if existing is not None and _governance_owned(existing.trust_source):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="This record follows its organization's verification; change the organization.")
+    marker = _break_glass(settings, dual_control, dual_operation, dual_token, record_id)
     t_status = None
     if payload.trust_status:
         try:
@@ -180,7 +221,7 @@ def update_trust_record(
             roles=roles,
             permitted_credential_types=types,
             valid_until=v_until,
-            audit_metadata={"notes": payload.notes} if payload.notes else None,
+            audit_metadata={**marker, **({"notes": payload.notes} if payload.notes else {})},
         )
         return _to_response(updated)
     except OptimisticLockError as error:

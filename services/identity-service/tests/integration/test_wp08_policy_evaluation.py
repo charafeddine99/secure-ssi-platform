@@ -28,6 +28,8 @@ from app.main import app
 from app.infrastructure.cache_and_anchor import blockchain_anchor
 from app.application.services.oid4vp_service import fraud_client
 
+pytestmark = pytest.mark.usefixtures("legacy_accounts_migrated_to_organizations")
+
 client = TestClient(app)
 
 PASSWORDS = {

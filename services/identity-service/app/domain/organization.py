@@ -64,11 +64,105 @@ MINIMUM_EVIDENCE_LENGTH = 10
 
 
 class OrganizationStatus(StrEnum):
-    SUBMITTED = "SUBMITTED"  # applied, waiting for a trust reviewer
-    ACTIVE = "ACTIVE"  # entity and applicant's authority verified and approved
+    """Lifecycle of an organization's verification. Only the backend moves it, along ``TRANSITIONS``."""
+
+    DRAFT = "DRAFT"  # being written by the applicant; nobody reviews it yet
+    SUBMITTED = "SUBMITTED"  # sent; the automated verification step comes next
+    PENDING_VERIFICATION = "PENDING_VERIFICATION"  # an automated source is being asked
+    PENDING_MANUAL_REVIEW = "PENDING_MANUAL_REVIEW"  # a trust reviewer must check the evidence by hand
+    VERIFIED = "VERIFIED"  # entity and applicant's authority verified, until the verification expires
     REJECTED = "REJECTED"
     SUSPENDED = "SUSPENDED"  # temporarily stopped; records and history stay
+    EXPIRED = "EXPIRED"  # the verification ran out; it must be verified again before acting
     REVOKED = "REVOKED"  # permanently stopped; records and history stay
+
+
+#: Stored values written before the lifecycle had VERIFIED. They are read as the new value until the
+#: owner applies ``app.tools.organization_lifecycle_migration``; nothing rewrites them on read.
+LEGACY_STATUS_ALIASES = MappingProxyType({"ACTIVE": OrganizationStatus.VERIFIED})
+
+_S = OrganizationStatus
+#: Every allowed move. Anything else is refused by ``OrganizationService``; REJECTED and REVOKED are final.
+TRANSITIONS = MappingProxyType({
+    _S.DRAFT: frozenset({_S.SUBMITTED}),
+    _S.SUBMITTED: frozenset({_S.PENDING_VERIFICATION}),
+    _S.PENDING_VERIFICATION: frozenset({_S.PENDING_MANUAL_REVIEW, _S.REJECTED}),
+    _S.PENDING_MANUAL_REVIEW: frozenset({_S.VERIFIED, _S.REJECTED}),
+    _S.VERIFIED: frozenset({_S.SUSPENDED, _S.EXPIRED, _S.REVOKED}),
+    _S.SUSPENDED: frozenset({_S.VERIFIED, _S.EXPIRED, _S.REVOKED}),
+    _S.EXPIRED: frozenset({_S.PENDING_VERIFICATION, _S.REVOKED}),
+    _S.REJECTED: frozenset(),
+    _S.REVOKED: frozenset(),
+})
+#: Statuses in which the organization has passed review at some point (shown in the governance registry).
+REVIEWED_STATUSES = frozenset({_S.VERIFIED, _S.SUSPENDED, _S.EXPIRED, _S.REVOKED})
+
+
+def organization_status(value: str | None) -> OrganizationStatus:
+    """The lifecycle status of a stored value, reading legacy values as their new meaning."""
+    if value in LEGACY_STATUS_ALIASES:
+        return LEGACY_STATUS_ALIASES[value]
+    return OrganizationStatus(value)
+
+
+def stored_values(*statuses: OrganizationStatus) -> list[str]:
+    """Stored values to query for these statuses, legacy aliases included."""
+    wanted = set(statuses)
+    return sorted({status.value for status in wanted} | {old for old, new in LEGACY_STATUS_ALIASES.items() if new in wanted})
+
+
+def can_transition(current: OrganizationStatus, target: OrganizationStatus) -> bool:
+    return target in TRANSITIONS[current]
+
+
+class AuthorizationBasis(StrEnum):
+    """Why an issuer may issue one credential type (STEP 4). Existing as an organization is not one of them."""
+
+    ACCREDITATION = "ACCREDITATION"  # e.g. a higher-education or conformity-assessment accreditation
+    STATUTORY_MANDATE = "STATUTORY_MANDATE"  # a law or regulation gives the organization this task
+    LICENCE = "LICENCE"  # a licence or authorization from a competent authority
+    OWN_RECORDS = "OWN_RECORDS"  # facts the organization itself keeps (its staff, members, students)
+
+
+class LegalBasis(StrEnum):
+    """The verifier's legal basis for asking holders for data (STEP 4); checked by a trust reviewer."""
+
+    CONSENT = "CONSENT"
+    CONTRACT = "CONTRACT"
+    LEGAL_OBLIGATION = "LEGAL_OBLIGATION"
+    LEGITIMATE_INTEREST = "LEGITIMATE_INTEREST"
+    PUBLIC_TASK = "PUBLIC_TASK"
+    VITAL_INTEREST = "VITAL_INTEREST"
+
+
+#: Longest retention a verifier may declare (days); anything longer needs a different arrangement.
+MAX_RETENTION_DAYS = 3650
+
+
+class VerificationMethod(StrEnum):
+    #: An automated source (registry adapter) was asked. STEP 3 adds the adapters; until then none answers.
+    AUTOMATED = "AUTOMATED"
+    #: A trust reviewer checked the evidence by hand and recorded what was checked.
+    MANUAL_REVIEW = "MANUAL_REVIEW"
+
+
+class VerificationOutcome(StrEnum):
+    VERIFIED = "VERIFIED"
+    REJECTED = "REJECTED"
+    #: No automated source could decide (none configured for the jurisdiction, or it did not answer).
+    UNAVAILABLE = "UNAVAILABLE"
+    #: An official register confirmed the entity (STEP 3). The applicant's authority still needs a reviewer.
+    ENTITY_MATCHED = "ENTITY_MATCHED"
+    #: An official register did not find the entity. A reviewer decides; nothing is rejected automatically.
+    ENTITY_NOT_MATCHED = "ENTITY_NOT_MATCHED"
+    #: STEP 5: the first of two reviewers approved; a second, different reviewer must approve as well.
+    FIRST_APPROVAL = "FIRST_APPROVAL"
+
+
+#: How long one verification stays valid unless configured otherwise (IDENTITY_ORGANIZATION_VERIFICATION_VALIDITY_DAYS).
+DEFAULT_VERIFICATION_VALIDITY_DAYS = 365
+MINIMUM_VERIFICATION_VALIDITY_DAYS = 30
+MAXIMUM_VERIFICATION_VALIDITY_DAYS = 1095
 
 
 class MembershipStatus(StrEnum):

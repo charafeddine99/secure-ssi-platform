@@ -392,7 +392,7 @@ def my_reissuance_requests(
 @router.get("/reissuance-requests/issuer", response_model=ReissuanceListResponse)
 def issuer_reissuance_requests(
     scope: IssuerScope = Depends(
-        issuer_scope(OrgPermission.CREDENTIAL_ISSUE, Permission.CREDENTIALS_SIGN)
+        issuer_scope(OrgPermission.CREDENTIAL_ISSUE)
     ),
     service: ReissuanceService = Depends(get_reissuance_service),
 ) -> ReissuanceListResponse:
@@ -412,7 +412,7 @@ def approve_reissuance(
     request_id: Annotated[str, Path(pattern=_REQUEST)],
     request: Request,
     scope: IssuerScope = Depends(
-        issuer_scope(OrgPermission.CREDENTIAL_ISSUE, Permission.CREDENTIALS_SIGN)
+        issuer_scope(OrgPermission.CREDENTIAL_ISSUE)
     ),
     service: ReissuanceService = Depends(get_reissuance_service),
     offers: Oid4vciService = Depends(get_oid4vci_service),
@@ -447,7 +447,7 @@ def approve_reissuance(
 def reject_reissuance(
     request_id: Annotated[str, Path(pattern=_REQUEST)],
     scope: IssuerScope = Depends(
-        issuer_scope(OrgPermission.CREDENTIAL_ISSUE, Permission.CREDENTIALS_SIGN)
+        issuer_scope(OrgPermission.CREDENTIAL_ISSUE)
     ),
     service: ReissuanceService = Depends(get_reissuance_service),
 ) -> ReissuanceResponse:

@@ -1,5 +1,5 @@
 import React from "react";
-import { capabilityQueue, decideCapability, decideOrganization, MINIMUM_EVIDENCE_LENGTH, reviewQueue, TRUST_REVIEW_ACTION, type IssuerReadiness, type ReviewItem } from "../../api/organizations.ts";
+import { capabilityQueue, decideCapability, decideOrganization, MINIMUM_EVIDENCE_LENGTH, reviewQueue, TRUST_REVIEW_ACTION, type Capability, type IssuerReadiness, type ReviewItem } from "../../api/organizations.ts";
 import { IssuerReadinessList } from "../../components/ssi/IssuerReadinessList.tsx";
 import { Page } from "../../components/ui/PageHeader.tsx";
 import { Card } from "../../components/ui/Card.tsx";
@@ -17,7 +17,7 @@ import { describeError } from "../../lib/http.ts";
  * applied for the organization, so nobody approves their own organization or capability.
  */
 export const TrustReviewPage: React.FC = () => {
-  const organizations = useAsync(() => reviewQueue("SUBMITTED"), []);
+  const organizations = useAsync(() => reviewQueue("PENDING_MANUAL_REVIEW"), []);
   const capabilities = useAsync(() => capabilityQueue("PENDING"), []);
   React.useEffect(() => { document.title = "Trust review · Secure SSI Platform"; }, []);
   return (
@@ -31,7 +31,7 @@ export const TrustReviewPage: React.FC = () => {
       </Card>
       <Card title="Capability requests">
         {capabilities.status === "success" && (capabilities.data.length === 0 ? <p className="mb-0">No capability requests are waiting.</p> : (
-          capabilities.data.map((cap) => <CapabilityDecision key={cap.capabilityId} id={cap.capabilityId} summary={`${cap.type} for ${cap.organizationId}: ${cap.credentialTypes.join(", ")}${cap.issuerDid ? ` · ${cap.issuerDid}` : ""}${cap.requestedClaims?.length ? ` · claims ${cap.requestedClaims.join(", ")}` : ""}${cap.redirectUris ? ` · redirect ${cap.redirectUris.join(" ")}` : ""} · ${cap.purpose}`} readiness={cap.readiness} onDone={capabilities.reload} />)
+          capabilities.data.map((cap) => <CapabilityDecision key={cap.capabilityId} id={cap.capabilityId} capability={cap} summary={`${cap.type} for ${cap.organizationId}: ${cap.credentialTypes.join(", ")}${cap.issuerDid ? ` · ${cap.issuerDid}` : ""}${cap.requestedClaims?.length ? ` · claims ${cap.requestedClaims.join(", ")}` : ""}${cap.redirectUris ? ` · redirect ${cap.redirectUris.join(" ")}` : ""} · ${cap.purpose}`} readiness={cap.readiness} onDone={capabilities.reload} />)
         ))}
         {capabilities.status === "error" && <ErrorState error={capabilities.error} title="Capability requests are unavailable" onRetry={capabilities.reload} />}
       </Card>
@@ -72,6 +72,7 @@ const OrganizationDecision: React.FC<{ item: ReviewItem; onDone: () => void }> =
       <p className="text-secondary small mb-2">{org.organizationType} · {org.jurisdiction} · registry: {org.registrationReference ?? "not given"} · domain: {org.officialDomain ?? "not given"} · capabilities asked: {org.requestedCapabilities.join(", ") || "none"}</p>
       <p className="small mb-1"><strong>Applicant</strong> {item.applicantTitle} (<code>{item.applicantUserId}</code>) · evidence: {item.authorityEvidence}</p>
       <p className="small mb-2"><strong>Official contact</strong> {item.officialContact} · <strong>Use</strong> {item.intendedUse}</p>
+      {item.organization.awaitingSecondApproval && <Alert tone="info" title="One approval recorded" className="mb-2">A second, different reviewer must approve before the organization is verified{item.firstApprovalBy ? ` (first approval by ${item.firstApprovalBy})` : ""}.</Alert>}
       <SourceList title="Where to check that it exists" sources={item.entityEvidenceSources} />
       <Checkbox label="The organization exists (checked in an official registry or founding law)" checked={entity} onChange={() => setEntity(!entity)} />
       <TextAreaField label="How the organization was verified" value={entityEvidence} onChange={(e) => setEntityEvidence(e.target.value)} maxLength={1000} />
@@ -88,14 +89,21 @@ const OrganizationDecision: React.FC<{ item: ReviewItem; onDone: () => void }> =
   );
 };
 
-const CapabilityDecision: React.FC<{ id: string; summary: string; readiness?: IssuerReadiness | null; onDone: () => void }> = ({ id, summary, readiness, onDone }) => {
+const CapabilityDecision: React.FC<{ id: string; capability: Capability; summary: string; readiness?: IssuerReadiness | null; onDone: () => void }> = ({ id, capability, summary, readiness, onDone }) => {
   const withStepUp = useStepUp();
   const [note, setNote] = React.useState("");
+  const [checked, setChecked] = React.useState(false);
+  const [evidence, setEvidence] = React.useState("");
+  const [approvedTypes, setApprovedTypes] = React.useState<string[]>(capability.credentialTypes);
   const [error, setError] = React.useState<string | null>(null);
+  const issuer = capability.type === "ISSUER";
   const decide = async (decision: "APPROVE" | "REJECT") => {
     setError(null);
+    const body = decision === "APPROVE"
+      ? { decision, note, authorityVerified: checked, authorityEvidence: evidence, approvedCredentialTypes: approvedTypes }
+      : { decision, note };
     try {
-      await withStepUp(TRUST_REVIEW_ACTION, id, (token) => decideCapability(id, decision, note, token));
+      await withStepUp(TRUST_REVIEW_ACTION, id, (token) => decideCapability(id, body, token));
       onDone();
     } catch (cause) {
       setError(describeError(cause));
@@ -105,10 +113,23 @@ const CapabilityDecision: React.FC<{ id: string; summary: string; readiness?: Is
     <section className="border rounded p-3 mb-3" aria-label={`Capability request ${id}`}>
       <p className="small mb-2">{summary}</p>
       {readiness && <IssuerReadinessList readiness={readiness} />}
+      {issuer && (capability.authorizations?.length ? (
+        <fieldset className="mb-2">
+          <legend className="form-label">Authorization per credential type: approve only what you checked</legend>
+          {capability.authorizations.map((a) => (
+            <Checkbox key={a.credentialType} label={`${a.credentialType}: ${a.basis.toLowerCase().replace(/_/g, " ")}, ${a.reference}`} checked={approvedTypes.includes(a.credentialType)} onChange={() => setApprovedTypes(approvedTypes.includes(a.credentialType) ? approvedTypes.filter((t) => t !== a.credentialType) : [...approvedTypes, a.credentialType])} />
+          ))}
+        </fieldset>
+      ) : <Alert tone="warning" title="No authorization given" className="mb-2">This request names no authorization per credential type and cannot be approved; it must be requested again.</Alert>)}
+      {!issuer && (capability.dataProtection ? (
+        <p className="small mb-2">Data protection: {capability.dataProtection.legalBasis.toLowerCase().replace(/_/g, " ")} · kept {capability.dataProtection.retentionDays} days · {capability.dataProtection.privacyPolicyUrl} · {capability.dataProtection.controllerContact} · scope: {capability.dataProtection.scope}</p>
+      ) : <Alert tone="warning" title="No data protection statement" className="mb-2">This request cannot be approved; it must be requested again.</Alert>)}
+      <Checkbox label={issuer ? "I checked the authorization behind every type I approve" : "I checked the purpose, the data protection statement and that the claims fit the purpose"} checked={checked} onChange={() => setChecked(!checked)} />
+      <TextAreaField label="What you checked" value={evidence} onChange={(e) => setEvidence(e.target.value)} maxLength={1000} />
       <TextAreaField label="Decision note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} required />
       {error && <Alert tone="danger" live="assertive" title="Not decided" className="mb-3">{error}</Alert>}
       <div className="btn-list">
-        <Button onClick={() => decide("APPROVE")} disabled={note.trim().length < 2}>Approve</Button>
+        <Button onClick={() => decide("APPROVE")} disabled={note.trim().length < 2 || !checked || evidence.trim().length < MINIMUM_EVIDENCE_LENGTH || approvedTypes.length === 0}>Approve</Button>
         <Button variant="danger" onClick={() => decide("REJECT")} disabled={note.trim().length < 2}>Reject</Button>
       </div>
     </section>

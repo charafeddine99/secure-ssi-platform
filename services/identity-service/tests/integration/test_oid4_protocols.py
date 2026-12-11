@@ -7,6 +7,8 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.application.services.oid4vp_service import fraud_client
 
+pytestmark = pytest.mark.usefixtures("legacy_accounts_migrated_to_organizations")
+
 
 def _record_holder_consent(session_id: str, credential: dict) -> None:
     """Seed server-side consent for the direct-post lifecycle fixture."""

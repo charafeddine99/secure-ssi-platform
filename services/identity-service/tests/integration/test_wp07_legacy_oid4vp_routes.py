@@ -3,6 +3,9 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 
 from app.main import app
+import pytest
+
+pytestmark = pytest.mark.usefixtures("legacy_accounts_migrated_to_organizations")
 
 
 def _token(client: TestClient, role: str) -> str:

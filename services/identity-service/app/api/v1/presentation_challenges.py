@@ -49,7 +49,7 @@ _ERRORS = {
 def issue_challenge(
     payload: PresentationChallengeCreateRequest,
     request: Request,
-    scope: VerifierScope = Depends(verifier_scope(Permission.PRESENTATION_CHALLENGES_CREATE)),
+    scope: VerifierScope = Depends(verifier_scope()),
     service: PresentationChallengeService = Depends(
         get_presentation_challenge_service
     ),
@@ -86,13 +86,11 @@ def get_challenge(
         get_presentation_challenge_service
     ),
 ) -> PresentationChallengeResponse:
-    # The holder it names, the person who issued it, or (enforced) a verifier of the issuing organization.
-    owner_id = None
-    if resolver.enforced:
-        try:
-            owner_id = resolver.resolve(Permission.PRESENTATION_CHALLENGES_READ).owner_id
-        except OrganizationError:
-            owner_id = None
+    # The holder it names, the person who issued it, or a verifier of the issuing organization.
+    try:
+        owner_id = resolver.resolve().owner_id
+    except OrganizationError:
+        owner_id = None
     return PresentationChallengeResponse.from_domain(
         service.get_authorized(challenge_id, actor_id=principal.id, owner_id=owner_id)
     )

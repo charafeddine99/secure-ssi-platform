@@ -2,7 +2,7 @@
 
 The university's approved issuer DID is the synthetic did:web:issuer.example (the one the test signer holds);
 the company's is did:web:foreign-issuer.example. Members act only for their own organization's DID; the global
-issuer account role grants nothing while enforcement is on, and legacy mode keeps the earlier behaviour.
+issuer account role grants nothing, in every environment; there is no legacy mode.
 """
 
 import json
@@ -21,7 +21,6 @@ from app.api.v1.dependencies import (
     get_current_principal,
     get_status_list_service,
 )
-from app.api.v1.org_scope import get_organization_enforcement
 from app.api.v1.organizations import get_organization_service
 from app.application.services.organization_service import CAPABILITIES, MEMBERSHIPS, ORGANIZATIONS
 from app.domain.auth import AuthenticatedPrincipal
@@ -53,11 +52,9 @@ class Enforced:
         self.platform.join(ALICE, self.uni, BOB, ["ISSUER_OPERATOR"])
         self.platform.join(CAROL, self.corp, DAVE, ["ISSUER_MANAGER"])
         self.who: AuthenticatedPrincipal = BOB
-        self.enforced = True
         self.revocation = RevocationRuntime()
         app.dependency_overrides.update({
             get_organization_service: lambda: self.platform.service,
-            get_organization_enforcement: lambda: self.enforced,
             get_current_principal: lambda: self.who,
             get_clock: lambda: (lambda: NOW),
             get_credential_revocation_service: lambda: self.revocation.service,
@@ -207,11 +204,9 @@ def test_history_is_for_the_issuing_organization_and_platform_operations(world: 
     assert world.as_(REVIEWER).get(f"/api/v1/credentials/{CREDENTIAL_ID}/history").status_code == 200
 
 
-# ------------------------------------------------------------------ legacy mode unchanged
-def test_legacy_mode_keeps_the_account_scope(world: Enforced) -> None:
-    world.enforced = False
+# ------------------------------------------------------------------ no legacy mode (STEP 1)
+def test_a_global_issuer_role_with_the_organizations_own_did_still_signs_nothing(world: Enforced) -> None:
+    # Even the approved DID itself on the account, the old server-assigned scope, grants nothing.
     legacy = AuthenticatedPrincipal(**{**LEGACY_ISSUER.__dict__, "issuer_did": UNI_DID})
-    assert world.as_(legacy).post("/api/v1/credentials/sign", json=fresh()).status_code == 201
-    assert world.as_(LEGACY_ISSUER).post("/api/v1/credentials/sign", json=fresh()).status_code == 403  # other DID
-    # A personal account that only holds an organization role has no global issuer permission there.
-    assert world.as_(BOB).post("/api/v1/credentials/sign", json=fresh()).status_code == 403
+    refused = world.as_(legacy).post("/api/v1/credentials/sign", json=fresh())
+    assert refused.status_code == 403 and code(refused) == "ORGANIZATION_PERMISSION_DENIED"

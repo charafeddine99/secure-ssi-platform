@@ -47,14 +47,20 @@ export const Card: React.FC<CardProps> = ({
 export const Stat: React.FC<{ label: string; value: React.ReactNode; hint?: React.ReactNode; icon?: React.ReactNode; tone?: string }> = ({
   label, value, hint, icon, tone = "primary",
 }) => (
-  <div className={`card card-sm h-100 pm-stat pm-tone-${tone}`}>
+  <div className="card card-sm h-100">
     <div className="card-body">
-      <div className="pm-stat-head">
-        <div className="subheader">{label}</div>
-        {icon && <span className="pm-stat-icon" aria-hidden="true">{icon}</span>}
+      <div className="row align-items-center">
+        {icon && (
+          <div className="col-auto">
+            <span className={`bg-${tone}-lt avatar`} aria-hidden="true">{icon}</span>
+          </div>
+        )}
+        <div className="col">
+          <div className="subheader">{label}</div>
+          <div className="ssi-stat-value mt-1">{value}</div>
+          {hint && <div className="text-secondary small mt-1">{hint}</div>}
+        </div>
       </div>
-      <div className="ssi-stat-value">{value}</div>
-      {hint && <div className="text-secondary small mt-1">{hint}</div>}
     </div>
   </div>
 );

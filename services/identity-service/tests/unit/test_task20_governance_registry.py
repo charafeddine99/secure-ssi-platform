@@ -12,6 +12,7 @@ from app.domain.trust_registry import TrustStatus
 from app.infrastructure.persistence.trust_registry_repository import InMemoryTrustRegistryRepository
 from app.main import app
 from tests.unit.test_organizations import ALICE, APPLICATION, APPROVE, REVIEWER, World, person
+from tests.support.capability_evidence import APPROVAL_BODY, authorizations
 
 DID = "did:web:uni.example"
 AUDITOR = person("9" * 24, "auditor@platform.example", Role.PLATFORM_AUDITOR)
@@ -28,7 +29,7 @@ def world():
 
 def _decide_cap(world: World, cap: str, decision: str):
     return world.as_(REVIEWER).post(f"/api/v1/trust-review/capabilities/{cap}/decision",
-                                    json={"decision": decision, "note": "reviewed"})
+                                    json={**APPROVAL_BODY, "decision": decision, "note": "reviewed"})
 
 
 def _decide_org(world: World, org: str, decision: str):
@@ -39,7 +40,7 @@ def _decide_org(world: World, org: str, decision: str):
 def _issuer(world: World) -> tuple[str, str]:
     org = world.active_org()
     cap = world.as_(ALICE).post(f"/api/v1/organizations/{org}/capabilities", json={
-        "type": "ISSUER", "credentialTypes": ["UniversityAffiliationCredential"], "purpose": "Cards",
+        "type": "ISSUER", "credentialTypes": ["UniversityAffiliationCredential"], "authorizations": authorizations(["UniversityAffiliationCredential"]), "purpose": "Cards",
         "issuerDid": DID}).json()["capabilityId"]
     return org, cap
 
@@ -109,7 +110,7 @@ def test_the_governance_view_lists_verified_organizations_without_evidence_text(
     view = world.as_(AUDITOR).get("/api/v1/trust-registry/organizations")
     assert view.status_code == 200, view.text
     entry = next(item for item in view.json() if item["organizationId"] == org)
-    assert entry["status"] == "ACTIVE" and entry["evidence"]["entityVerified"] is True
+    assert entry["status"] == "VERIFIED" and entry["evidence"]["entityVerified"] is True
     assert entry["evidence"]["entitySources"] and entry["issuers"][0]["registryStatus"] == "active"
     assert [h["status"] for h in entry["issuers"][0]["history"]] == ["PENDING", "ACTIVE"]
     assert APPROVE["entityEvidence"] not in view.text and "by" not in entry["history"][0]

@@ -3,6 +3,7 @@ import { IconBuilding, IconMailForward, IconUserPlus } from "@tabler/icons-react
 import {
   acceptInvitation,
   applyForOrganization,
+  submitApplication,
   inviteMember,
   listCapabilities,
   listInvitations,
@@ -11,12 +12,13 @@ import {
   ORG_ROLES,
   ORGANIZATION_TYPES,
   removeMember,
-  requestCapability,
   revokeInvitation,
   type Membership,
   type Organization,
   type OrganizationType,
   type OrgRole,
+  organizationStatusLabel,
+  requestReverification,
 } from "../api/organizations.ts";
 import { Page } from "../components/ui/PageHeader.tsx";
 import { OrganizationAuditPanel } from "../components/ssi/OrganizationAuditPanel.tsx";
@@ -26,11 +28,17 @@ import { Checkbox, SelectField, TextAreaField, TextField } from "../components/u
 import { Alert } from "../components/ui/Alert.tsx";
 import { Badge } from "../components/ui/StatusBadge.tsx";
 import { IssuerReadinessList } from "../components/ssi/IssuerReadinessList.tsx";
+import { CapabilityRequestForm } from "../components/ssi/CapabilityRequestForm.tsx";
 import { ErrorState, LoadingState } from "../components/ui/States.tsx";
 import { useAsync } from "../lib/useAsync.ts";
 import { describeError } from "../lib/http.ts";
 
-const STATUS_TONE = { ACTIVE: "success", SUBMITTED: "warning", PENDING: "warning", REJECTED: "danger", SUSPENDED: "danger", REVOKED: "danger", REMOVED: "neutral" } as const;
+const STATUS_TONE = {
+  VERIFIED: "success", DRAFT: "neutral", SUBMITTED: "warning", PENDING_VERIFICATION: "warning", PENDING_MANUAL_REVIEW: "warning",
+  EXPIRED: "warning", REJECTED: "danger", SUSPENDED: "danger", REVOKED: "danger",
+  // capability and membership states share the badge colours
+  ACTIVE: "success", PENDING: "warning", REMOVED: "neutral",
+} as const;
 
 /** Your organizations, applying for one, and accepting an invitation. Every action is re-checked by the server. */
 export const OrganizationsPage: React.FC = () => {
@@ -54,7 +62,7 @@ export const OrganizationsPage: React.FC = () => {
                   <div className="fw-bold">{organization.legalName}</div>
                   <div className="text-secondary small">{organization.organizationType} · {membership.roles.join(", ")}</div>
                 </div>
-                <Badge tone={STATUS_TONE[organization.status]}>{organization.status}</Badge>
+                <Badge tone={STATUS_TONE[organization.status]}>{organizationStatusLabel(organization.status)}</Badge>
                 {membership.status === "ACTIVE" && organization.status !== "REVOKED" && (
                   <Button size="sm" variant="secondary" onClick={() => setSelected(organization.organizationId)}>Open</Button>
                 )}
@@ -108,13 +116,14 @@ const ApplicationCard: React.FC<{ onSubmitted: () => void }> = ({ onSubmitted })
   const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setForm({ ...form, [key]: e.target.value });
   const toggle = (cap: "ISSUER" | "VERIFIER") => setCaps(caps.includes(cap) ? caps.filter((c) => c !== cap) : [...caps, cap]);
   const ready = form.legalName.trim().length > 1 && form.officialContact.trim().length > 1 && form.applicantTitle.trim().length > 1 && form.authorityEvidence.trim().length > 1 && form.intendedUse.trim().length > 1;
-  const submit = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const send = async (asDraft: boolean) => {
     setBusy(true);
     setMessage(null);
     try {
-      await applyForOrganization({ ...form, requestedCapabilities: caps });
-      setMessage({ tone: "success", text: "Application submitted. A platform reviewer checks that the organization exists and that you may act for it; nothing is active before that." });
+      await applyForOrganization({ ...form, requestedCapabilities: caps }, !asDraft);
+      setMessage({ tone: "success", text: asDraft
+        ? "Saved as a draft. Nothing is checked until you submit it from your organizations list."
+        : "Application submitted. Two platform reviewers check that the organization exists and that you may act for it; nothing is active before that." });
       onSubmitted();
     } catch (cause) {
       setMessage({ tone: "danger", text: describeError(cause) });
@@ -122,6 +131,7 @@ const ApplicationCard: React.FC<{ onSubmitted: () => void }> = ({ onSubmitted })
       setBusy(false);
     }
   };
+  const submit = (event: React.FormEvent) => { event.preventDefault(); void send(false); };
   return (
     <Card title="Apply for an organization" subtitle="For a university, company, public body or other institution. A verified organization still applies separately to issue or verify credentials.">
       <form onSubmit={submit} noValidate aria-label="Organization application">
@@ -142,7 +152,10 @@ const ApplicationCard: React.FC<{ onSubmitted: () => void }> = ({ onSubmitted })
           <Checkbox label="We intend to verify credentials (verifier capability, reviewed separately)" checked={caps.includes("VERIFIER")} onChange={() => toggle("VERIFIER")} />
         </div>
         {message && <Alert tone={message.tone} live="polite" title={message.tone === "success" ? "Submitted" : "Not submitted"} className="mb-3">{message.text}</Alert>}
-        <Button type="submit" loading={busy} disabled={!ready} icon={<IconBuilding aria-hidden="true" />}>Submit application</Button>
+        <div className="d-flex flex-wrap gap-2">
+          <Button type="submit" loading={busy} disabled={!ready} icon={<IconBuilding aria-hidden="true" />}>Submit application</Button>
+          <Button type="button" variant="secondary" disabled={busy || form.legalName.trim().length < 2} onClick={() => void send(true)}>Save as draft</Button>
+        </div>
       </form>
     </Card>
   );
@@ -160,8 +173,8 @@ const OrganizationWorkspace: React.FC<{ organization: Organization; membership: 
   const [roles, setRoles] = React.useState<OrgRole[]>(["ORG_AUDITOR"]);
   const [code, setCode] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
-  const [cap, setCap] = React.useState({ type: "ISSUER" as "ISSUER" | "VERIFIER", credentialTypes: "", purpose: "", issuerDid: "", clientId: "", redirectUris: "", requestedClaims: "" });
-  const active = organization.status === "ACTIVE";
+  const active = organization.status === "VERIFIED";
+  const expires = organization.verificationExpiresAt ? new Date(organization.verificationExpiresAt).toLocaleDateString("en-GB") : null;
 
   const run = async (operation: () => Promise<unknown>, after?: () => void) => {
     setError(null);
@@ -174,8 +187,19 @@ const OrganizationWorkspace: React.FC<{ organization: Organization; membership: 
   };
 
   return (
-    <Card title={organization.legalName} subtitle={`${organization.organizationType} · your roles: ${membership.roles.join(", ")}`} actions={<Badge tone={STATUS_TONE[organization.status]}>{organization.status}</Badge>}>
-      {!active && <Alert tone="warning" live="polite" title="Read only" className="mb-3">This organization is {organization.status.toLowerCase()}: you can read it, but nothing can be changed or issued.</Alert>}
+    <Card title={organization.legalName} subtitle={`${organization.organizationType} · your roles: ${membership.roles.join(", ")}`} actions={<Badge tone={STATUS_TONE[organization.status]}>{organizationStatusLabel(organization.status)}</Badge>}>
+      {active && expires && <p className="text-secondary small mb-3">Verified until {expires}. After that, issuing and verifying stop until trust review verifies the organization again.</p>}
+      {!active && <Alert tone="warning" live="polite" title="Read only" className="mb-3">This organization is {organizationStatusLabel(organization.status).toLowerCase()}: you can read it, but nothing can be changed or issued.</Alert>}
+      {organization.status === "DRAFT" && (
+        <div className="mb-3">
+          <Button size="sm" onClick={() => run(() => submitApplication(orgId), onChanged)}>Submit for verification</Button>
+        </div>
+      )}
+      {organization.status === "EXPIRED" && isAdmin && (
+        <div className="mb-3">
+          <Button size="sm" onClick={() => run(() => requestReverification(orgId), onChanged)}>Ask for verification again</Button>
+        </div>
+      )}
       {error && <Alert tone="danger" live="assertive" title="Not done" className="mb-3">{error}</Alert>}
       <h3 className="h4">Members</h3>
       {members.status === "success" && (
@@ -224,25 +248,7 @@ const OrganizationWorkspace: React.FC<{ organization: Organization; membership: 
         </ul>
       ))}
       {isAdmin && active && (
-        <form onSubmit={(e) => { e.preventDefault(); void run(() => requestCapability(orgId, { type: cap.type, credentialTypes: cap.credentialTypes.split(",").map((s) => s.trim()).filter(Boolean), purpose: cap.purpose, ...(cap.type === "VERIFIER" ? { clientId: cap.clientId, redirectUris: cap.redirectUris.split(/\s+/).filter(Boolean), requestedClaims: cap.requestedClaims.split(",").map((s) => s.trim()).filter(Boolean) } : { issuerDid: cap.issuerDid.trim() }) }), capabilities.reload); }} noValidate aria-label="Request a capability">
-          <SelectField label="Capability" value={cap.type} onChange={(e) => setCap({ ...cap, type: e.target.value as "ISSUER" | "VERIFIER" })}>
-            <option value="ISSUER">Issuer</option>
-            <option value="VERIFIER">Verifier</option>
-          </SelectField>
-          <TextField label="Credential types (comma separated)" value={cap.credentialTypes} onChange={(e) => setCap({ ...cap, credentialTypes: e.target.value })} required />
-          <TextAreaField label="Purpose" value={cap.purpose} onChange={(e) => setCap({ ...cap, purpose: e.target.value })} maxLength={500} required />
-          {cap.type === "ISSUER" && (
-            <TextField label="Issuer identifier (did:web)" hint="The organization's own did:web, for example did:web:university.example. The legal approval and the signing key are checked separately." value={cap.issuerDid} onChange={(e) => setCap({ ...cap, issuerDid: e.target.value })} required />
-          )}
-          {cap.type === "VERIFIER" && (
-            <>
-              <TextField label="Client identifier" value={cap.clientId} onChange={(e) => setCap({ ...cap, clientId: e.target.value })} required />
-              <TextField label="Claims you will ask for (comma separated)" hint="Only these credential fields can be requested from holders. Ask for as few as the purpose needs." value={cap.requestedClaims} onChange={(e) => setCap({ ...cap, requestedClaims: e.target.value })} required />
-              <TextAreaField label="Exact redirect URIs (one per line)" hint="Exact HTTPS URIs; no wildcards or fragments." value={cap.redirectUris} onChange={(e) => setCap({ ...cap, redirectUris: e.target.value })} required />
-            </>
-          )}
-          <Button type="submit" size="sm" variant="secondary" disabled={!cap.credentialTypes.trim() || cap.purpose.trim().length < 2 || (cap.type === "ISSUER" && !/^did:web:\S+$/.test(cap.issuerDid.trim())) || (cap.type === "VERIFIER" && !cap.requestedClaims.trim())}>Request capability</Button>
-        </form>
+        <CapabilityRequestForm orgId={orgId} run={run} onRequested={capabilities.reload} />
       )}
       {canAudit && <OrganizationAuditPanel organizationId={orgId} />}
     </Card>

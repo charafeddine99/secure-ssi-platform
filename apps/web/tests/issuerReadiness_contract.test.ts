@@ -19,7 +19,11 @@ check(/"kind": "LEGAL"/.test(service) && /"kind": "TECHNICAL"/.test(service), "l
 const api = readFileSync(new URL("../src/api/organizations.ts", import.meta.url), "utf8");
 check(api.includes("readiness?: IssuerReadiness | null"), "the capability type carries readiness");
 const workspace = readFileSync(new URL("../src/pages/OrganizationsPage.tsx", import.meta.url), "utf8");
-check(workspace.includes("{ issuerDid: cap.issuerDid.trim() }"), "an issuer request sends the did:web");
+const form = readFileSync(new URL("../src/components/ssi/CapabilityRequestForm.tsx", import.meta.url), "utf8");
+check(workspace.includes("<CapabilityRequestForm"), "the workspace uses the capability request form");
+check(form.includes("issuerDid: issuerDid.trim()"), "an issuer request sends the did:web");
+check(form.includes("authorizations: credentialTypes.map("), "an issuer request sends one authorization per type (STEP 4)");
+check(form.includes("dataProtection: {"), "a verifier request sends its data protection statement (STEP 4)");
 check(workspace.includes("<IssuerReadinessList"), "the organization workspace shows readiness");
 const review = readFileSync(new URL("../src/pages/admin/TrustReviewPage.tsx", import.meta.url), "utf8");
 check(review.includes("<IssuerReadinessList"), "the trust review shows readiness");
@@ -29,7 +33,7 @@ console.log(`issuer readiness contract: ${checks} checks passed`);
 // TASK 18: verifier claim minimization reaches the form and the review.
 const policy = readFileSync(new URL("../../../services/identity-service/app/application/services/verifier_policy.py", import.meta.url), "utf8");
 assert.ok(policy.includes("def request_outside_approval"), "the server checks requests against the approval");
-assert.ok(workspace.includes("requestedClaims: cap.requestedClaims.split"), "a verifier request sends its claims");
+assert.ok(form.includes("requestedClaims: list(claims)"), "a verifier request sends its claims");
 assert.ok(review.includes("cap.requestedClaims"), "the trust review shows the claims");
 console.log("verifier claim minimization contract: 3 checks passed");
 
