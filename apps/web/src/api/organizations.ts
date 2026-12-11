@@ -67,6 +67,43 @@ export interface Capability {
   requestedClaims?: string[] | null;
   /** Issuer capabilities only (TASK 17): legal approval and technical set-up, decided by the server. */
   readiness?: IssuerReadiness | null;
+  /** STEP 4: why the issuer may issue each type, and the verifier's data protection statement. */
+  authorizations?: CredentialAuthorization[] | null;
+  dataProtection?: DataProtectionStatement | null;
+  /** What was asked for, when the reviewer approved fewer credential types. */
+  requestedCredentialTypes?: string[] | null;
+}
+
+export type AuthorizationBasis = "ACCREDITATION" | "STATUTORY_MANDATE" | "LICENCE" | "OWN_RECORDS";
+export const AUTHORIZATION_BASES: readonly { value: AuthorizationBasis; label: string }[] = [
+  { value: "ACCREDITATION", label: "Accreditation" },
+  { value: "STATUTORY_MANDATE", label: "Legal mandate" },
+  { value: "LICENCE", label: "Licence" },
+  { value: "OWN_RECORDS", label: "Our own records (staff, members, students)" },
+];
+export interface CredentialAuthorization { credentialType: string; basis: AuthorizationBasis; reference: string }
+
+export type LegalBasis = "CONSENT" | "CONTRACT" | "LEGAL_OBLIGATION" | "LEGITIMATE_INTEREST" | "PUBLIC_TASK" | "VITAL_INTEREST";
+export const LEGAL_BASES: readonly { value: LegalBasis; label: string }[] = [
+  { value: "CONSENT", label: "Consent" },
+  { value: "CONTRACT", label: "Contract" },
+  { value: "LEGAL_OBLIGATION", label: "Legal obligation" },
+  { value: "LEGITIMATE_INTEREST", label: "Legitimate interest" },
+  { value: "PUBLIC_TASK", label: "Public task" },
+  { value: "VITAL_INTEREST", label: "Vital interest" },
+];
+export interface DataProtectionStatement { legalBasis: LegalBasis; retentionDays: number; privacyPolicyUrl: string; controllerContact: string; scope: string }
+
+export interface CapabilityRequest {
+  type: "ISSUER" | "VERIFIER";
+  credentialTypes: string[];
+  purpose: string;
+  issuerDid?: string;
+  authorizations?: CredentialAuthorization[];
+  clientId?: string;
+  redirectUris?: string[];
+  requestedClaims?: string[];
+  dataProtection?: DataProtectionStatement;
 }
 
 export interface IssuerReadiness {
@@ -142,7 +179,7 @@ export const acceptInvitation = (invitationCode: string) =>
 
 export const listCapabilities = (orgId: string) => apiRequest<Capability[]>(`${BASE}/organizations/${encodeURIComponent(orgId)}/capabilities`);
 
-export const requestCapability = (orgId: string, request: { type: "ISSUER" | "VERIFIER"; credentialTypes: string[]; purpose: string; issuerDid?: string; clientId?: string; redirectUris?: string[]; requestedClaims?: string[] }) =>
+export const requestCapability = (orgId: string, request: CapabilityRequest) =>
   apiRequest<Capability>(`${BASE}/organizations/${encodeURIComponent(orgId)}/capabilities`, { method: "POST", body: compact(request) });
 
 export const reviewQueue = (status: OrganizationStatus = "PENDING_MANUAL_REVIEW") => apiRequest<ReviewItem[]>(`${BASE}/trust-review/organizations?status=${encodeURIComponent(status)}`);
@@ -151,8 +188,9 @@ export const capabilityQueue = (status = "PENDING") => apiRequest<Capability[]>(
 export const decideOrganization = (orgId: string, decision: { decision: string; entityVerified: boolean; entityEvidence: string; representativeVerified: boolean; representativeEvidence: string; note: string }, token: string | null) =>
   apiRequest<Organization>(`${BASE}/trust-review/organizations/${encodeURIComponent(orgId)}/decision`, { method: "POST", body: decision, headers: stepUpHeaders(token) });
 
-export const decideCapability = (capabilityId: string, decision: string, note: string, token: string | null) =>
-  apiRequest<Capability>(`${BASE}/trust-review/capabilities/${encodeURIComponent(capabilityId)}/decision`, { method: "POST", body: { decision, note }, headers: stepUpHeaders(token) });
+export interface CapabilityDecisionBody { decision: string; note: string; authorityVerified?: boolean; authorityEvidence?: string; approvedCredentialTypes?: string[] }
+export const decideCapability = (capabilityId: string, body: CapabilityDecisionBody, token: string | null) =>
+  apiRequest<Capability>(`${BASE}/trust-review/capabilities/${encodeURIComponent(capabilityId)}/decision`, { method: "POST", body, headers: stepUpHeaders(token) });
 
 /** P-03: one organization's own audit trail. Read-only; the server checks the membership on every call. */
 export const ORGANIZATION_AUDIT_EVENT_TYPES = [

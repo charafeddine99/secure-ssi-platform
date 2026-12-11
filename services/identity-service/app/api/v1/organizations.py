@@ -152,6 +152,9 @@ class CapabilityView(ApiModel):
     redirect_uris: list[str] | None = None
     requested_claims: list[str] | None = None
     readiness: IssuerReadiness | None = None
+    authorizations: list[dict[str, str]] | None = None
+    data_protection: dict[str, Any] | None = None
+    requested_credential_types: list[str] | None = None
 
 
 class ReviewItem(ApiModel):
@@ -204,7 +207,9 @@ def _cap(row: dict[str, Any], service: OrganizationService | None = None) -> Cap
                           purpose=details.get("purpose", ""), issuer_did=details.get("issuerDid"),
                           client_id=details.get("clientId"), redirect_uris=details.get("redirectUris"),
                           requested_claims=details.get("requestedClaims"),
-                          readiness=IssuerReadiness.model_validate(readiness) if readiness else None)
+                          readiness=IssuerReadiness.model_validate(readiness) if readiness else None,
+                          authorizations=details.get("authorizations"), data_protection=details.get("dataProtection"),
+                          requested_credential_types=details.get("requestedCredentialTypes"))
 
 
 # ------------------------------------------------------------------ requests
@@ -255,6 +260,23 @@ class RolesRequest(ApiModel):
     roles: list[str] = Field(min_length=1, max_length=6)
 
 
+class CredentialAuthorization(ApiModel):
+    """Why the issuer may issue one credential type, and where a reviewer can check it."""
+
+    credential_type: str = Field(min_length=1, max_length=100)
+    basis: Literal["ACCREDITATION", "STATUTORY_MANDATE", "LICENCE", "OWN_RECORDS"]
+    reference: str = Field(min_length=3, max_length=300)
+
+
+class DataProtectionStatement(ApiModel):
+    legal_basis: Literal["CONSENT", "CONTRACT", "LEGAL_OBLIGATION", "LEGITIMATE_INTEREST", "PUBLIC_TASK",
+                         "VITAL_INTEREST"]
+    retention_days: int = Field(ge=0, le=3650)
+    privacy_policy_url: str = Field(max_length=500, pattern=r"^https://\S+$")
+    controller_contact: str = Field(min_length=3, max_length=300)
+    scope: str = Field(min_length=10, max_length=1000)
+
+
 class CapabilityRequest(ApiModel):
     type: Literal["ISSUER", "VERIFIER"]
     credential_types: list[str] = Field(min_length=1, max_length=20)
@@ -263,6 +285,8 @@ class CapabilityRequest(ApiModel):
     client_id: str | None = Field(default=None, max_length=200)
     redirect_uris: list[str] | None = Field(default=None, max_length=10)
     requested_claims: list[str] | None = Field(default=None, max_length=30)
+    authorizations: list[CredentialAuthorization] | None = Field(default=None, max_length=20)
+    data_protection: DataProtectionStatement | None = None
 
 
 class OrganizationDecision(ApiModel):
@@ -277,6 +301,10 @@ class OrganizationDecision(ApiModel):
 class CapabilityDecision(ApiModel):
     decision: Literal["APPROVE", "REJECT", "SUSPEND", "REINSTATE", "REVOKE"]
     note: Text
+    # APPROVE only: the capability-specific checks (authorization per type, or data protection) were done.
+    authority_verified: bool = False
+    authority_evidence: str = Field(default="", max_length=1000)
+    approved_credential_types: list[str] | None = Field(default=None, max_length=20)
 
 
 Principal = Annotated[AuthenticatedPrincipal, Depends(get_current_principal)]
@@ -365,9 +393,12 @@ def accept_invitation(payload: AcceptRequest, principal: Principal, service: Ser
 @router.post("/organizations/{organization_id}/capabilities", response_model=CapabilityView, status_code=201)
 def request_capability(organization_id: OrgId, payload: CapabilityRequest, principal: Principal,
                        service: Service) -> CapabilityView:
-    data = payload.model_dump(by_alias=False)
-    kind = data.pop("type")
-    return _cap(service.request_capability(principal, organization_id, kind, **data), service)
+    data = payload.model_dump(by_alias=True, exclude={"type"})
+    kind = payload.type
+    plain = payload.model_dump(by_alias=False, exclude={"type", "authorizations", "data_protection"})
+    return _cap(service.request_capability(principal, organization_id, kind, **plain,
+                                           authorizations=data.get("authorizations"),
+                                           data_protection=data.get("dataProtection")), service)
 
 
 @router.get("/organizations/{organization_id}/capabilities", response_model=list[CapabilityView])
@@ -449,7 +480,10 @@ def decide_capability(capability_id: Annotated[str, Path(pattern=_CAP)], payload
                       ) -> CapabilityView:
     step_up.require(reviewer, step_up_token, action="trust-review.decide", resource=capability_id)
     return _cap(service.decide_capability(reviewer, capability_id, payload.decision, payload.note,
-                                          trust_hook=GovernanceTrustBridge(registry)), service)
+                                          trust_hook=GovernanceTrustBridge(registry),
+                                          authority_verified=payload.authority_verified,
+                                          authority_evidence=payload.authority_evidence,
+                                          approved_credential_types=payload.approved_credential_types), service)
 
 
 # ------------------------------------------------------------------ TASK 20: governance view of the registry

@@ -38,6 +38,7 @@ from app.domain.persistence import PersistenceConfigurationError
 from app.infrastructure.persistence.memory_db import MemoryDatabase
 from app.main import app
 from app.tools import organization_lifecycle_migration as migration
+from tests.support.capability_evidence import APPROVAL, authorizations
 
 S = OrganizationStatus
 UNI_DID = "did:web:uni.example"
@@ -100,8 +101,8 @@ class Platform:
         self.service.decide_organization(REVIEWER, org, "APPROVE", **EVIDENCE, note="ok", trust_hook=self.hook)
         if issuer:
             cap = self.service.request_capability(ALICE, org, "ISSUER", credential_types=["UniversityDegree"],
-                                                  purpose="diplomas", issuer_did=UNI_DID)["_id"]
-            self.service.decide_capability(REVIEWER, cap, "APPROVE", "ok", trust_hook=self.hook)
+                                                  purpose="diplomas", issuer_did=UNI_DID, authorizations=authorizations(["UniversityDegree"]))["_id"]
+            self.service.decide_capability(REVIEWER, cap, "APPROVE", "ok", trust_hook=self.hook, **APPROVAL)
         return org
 
     def status(self, org: str) -> str:

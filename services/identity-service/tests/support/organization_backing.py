@@ -22,6 +22,7 @@ from app.application.services.organization_service import CAPABILITIES, MEMBERSH
 from app.domain.auth import AuthenticatedPrincipal
 from app.domain.organization import MembershipStatus
 from app.domain.permissions import Role, permissions_for_roles
+from tests.support.capability_evidence import APPROVAL, DATA_PROTECTION, authorizations
 
 #: Test-only side record: which synthetic administrator founded each migrated organization.
 _FOUNDERS = "test_migration_founders"
@@ -85,16 +86,16 @@ def back_with_organization(service: OrganizationService, principal: Authenticate
     roles: list[str] = []
     if is_issuer:
         capability = service.request_capability(founder, organization, "ISSUER", credential_types=types,
-                                                purpose="migrated legacy issuer", issuer_did=principal.issuer_did)
-        service.decide_capability(_REVIEWER, capability["_id"], "APPROVE", "migration")
+                                                purpose="migrated legacy issuer", issuer_did=principal.issuer_did, authorizations=authorizations(types))
+        service.decide_capability(_REVIEWER, capability["_id"], "APPROVE", "migration", **APPROVAL)
         roles.append("ISSUER_MANAGER")
     if is_verifier:
         claim_names = sorted(set(claims))
         capability = service.request_capability(
             founder, organization, "VERIFIER", credential_types=types, purpose="migrated legacy verifier",
             client_id=f"verifier.{principal.id}.example", redirect_uris=[f"https://verifier.{principal.id}.example/cb"],
-            requested_claims=claim_names[:30])
-        service.decide_capability(_REVIEWER, capability["_id"], "APPROVE", "migration")
+            requested_claims=claim_names[:30], data_protection=DATA_PROTECTION)
+        service.decide_capability(_REVIEWER, capability["_id"], "APPROVE", "migration", **APPROVAL)
         if len(claim_names) > 30:  # the review form caps one request at 30 fields; older tests ask for more
             db[CAPABILITIES].update_one({"_id": capability["_id"]}, {"$set": {"details.requestedClaims": claim_names}})
         roles.append("VERIFIER_MANAGER")

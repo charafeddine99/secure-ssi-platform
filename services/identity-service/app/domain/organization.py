@@ -115,6 +115,30 @@ def can_transition(current: OrganizationStatus, target: OrganizationStatus) -> b
     return target in TRANSITIONS[current]
 
 
+class AuthorizationBasis(StrEnum):
+    """Why an issuer may issue one credential type (STEP 4). Existing as an organization is not one of them."""
+
+    ACCREDITATION = "ACCREDITATION"  # e.g. a higher-education or conformity-assessment accreditation
+    STATUTORY_MANDATE = "STATUTORY_MANDATE"  # a law or regulation gives the organization this task
+    LICENCE = "LICENCE"  # a licence or authorization from a competent authority
+    OWN_RECORDS = "OWN_RECORDS"  # facts the organization itself keeps (its staff, members, students)
+
+
+class LegalBasis(StrEnum):
+    """The verifier's legal basis for asking holders for data (STEP 4); checked by a trust reviewer."""
+
+    CONSENT = "CONSENT"
+    CONTRACT = "CONTRACT"
+    LEGAL_OBLIGATION = "LEGAL_OBLIGATION"
+    LEGITIMATE_INTEREST = "LEGITIMATE_INTEREST"
+    PUBLIC_TASK = "PUBLIC_TASK"
+    VITAL_INTEREST = "VITAL_INTEREST"
+
+
+#: Longest retention a verifier may declare (days); anything longer needs a different arrangement.
+MAX_RETENTION_DAYS = 3650
+
+
 class VerificationMethod(StrEnum):
     #: An automated source (registry adapter) was asked. STEP 3 adds the adapters; until then none answers.
     AUTOMATED = "AUTOMATED"

@@ -13,6 +13,7 @@ from app.domain.organization import OrganizationStateError
 from app.main import app
 from tests.integration.test_organization_verifier_routes import LEGACY_VERIFIER, REQUEST, Enforced
 from tests.unit.test_organization_authorization import BOB, CAROL, Platform
+from tests.support.capability_evidence import DATA_PROTECTION
 
 QEAA = "QualifiedElectronicAttestationCredential"
 
@@ -70,7 +71,7 @@ def test_a_verifier_capability_records_claims_and_needs_them_to_be_approved() ->
     org = platform.org(CAROL, "Corp")
     bare = platform.service.request_capability(CAROL, org, "VERIFIER", credential_types=[QEAA], purpose="hiring",
                                                client_id="verify.corp.example",
-                                               redirect_uris=["https://verify.corp.example/cb"])
+                                               redirect_uris=["https://verify.corp.example/cb"], data_protection=DATA_PROTECTION)
     assert bare["details"]["requestedClaims"] == []
     with pytest.raises(OrganizationStateError, match="claim minimization"):
         platform.approve(bare["_id"])
@@ -83,7 +84,7 @@ def test_claim_names_are_checked(claims: list[str]) -> None:
     with pytest.raises(OrganizationStateError):
         platform.service.request_capability(CAROL, org, "VERIFIER", credential_types=[QEAA], purpose="p",
                                             client_id="verify.corp.example",
-                                            redirect_uris=["https://verify.corp.example/cb"], requested_claims=claims)
+                                            redirect_uris=["https://verify.corp.example/cb"], requested_claims=claims, data_protection=DATA_PROTECTION)
 
 
 def test_the_policy_fails_closed_without_an_approval() -> None:

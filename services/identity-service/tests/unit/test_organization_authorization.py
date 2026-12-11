@@ -21,6 +21,7 @@ from app.domain.organization import (
 )
 from app.domain.permissions import Role, permissions_for_roles
 from app.infrastructure.persistence.memory_db import MemoryDatabase
+from tests.support.capability_evidence import APPROVAL, DATA_PROTECTION, authorizations
 
 ISSUE, REVOKE, VERIFY = OrgPermission.CREDENTIAL_ISSUE, OrgPermission.CREDENTIAL_REVOKE, OrgPermission.PRESENTATION_VERIFY
 UNI_DID, CORP_DID = "did:web:uni.example", "did:web:corp.example"
@@ -60,16 +61,16 @@ class Platform:
                                          representative_verified=True, representative_evidence="confirmed by phone call", note="ok")
         if issuer_did:
             self.approve(self.service.request_capability(admin, org, "ISSUER", credential_types=["UniversityDegree"],
-                                                         purpose="diplomas", issuer_did=issuer_did)["_id"])
+                                                         purpose="diplomas", issuer_did=issuer_did, authorizations=authorizations(["UniversityDegree"]))["_id"])
         if client_id:
             self.approve(self.service.request_capability(
                 admin, org, "VERIFIER", credential_types=["UniversityDegree", "QualifiedElectronicAttestationCredential"],
                 purpose="checks", client_id=client_id, redirect_uris=[f"https://{client_id}/callback"],
-                requested_claims=["Sertifika Sahibi", "Unvan", "Yetki Kapsami"])["_id"])
+                requested_claims=["Sertifika Sahibi", "Unvan", "Yetki Kapsami"], data_protection=DATA_PROTECTION)["_id"])
         return org
 
     def approve(self, capability_id: str) -> dict[str, Any]:
-        return self.service.decide_capability(REVIEWER, capability_id, "APPROVE", "ok")
+        return self.service.decide_capability(REVIEWER, capability_id, "APPROVE", "ok", **APPROVAL)
 
     def join(self, admin: AuthenticatedPrincipal, org: str, member: AuthenticatedPrincipal, roles: list[str]) -> str:
         code, _ = self.service.invite(admin, org, member.username, roles)
@@ -113,7 +114,7 @@ def test_no_verifier_capability_means_no_verifying(platform: Platform) -> None:
 def test_pending_capability_does_not_count(platform: Platform) -> None:
     org = platform.org(ALICE, "Uni")
     platform.service.request_capability(ALICE, org, "ISSUER", credential_types=["UniversityDegree"],
-                                        purpose="diplomas", issuer_did=UNI_DID)
+                                        purpose="diplomas", issuer_did=UNI_DID, authorizations=authorizations(["UniversityDegree"]))
     platform.join(ALICE, org, BOB, ["ISSUER_OPERATOR"])
     with pytest.raises(OrganizationStateError):
         platform.service.acting_scope(BOB, ISSUE)
@@ -249,7 +250,7 @@ def test_a_capability_revoked_meanwhile_stops_the_next_request(platform: Platfor
 def test_issuer_capability_needs_a_did_web_to_be_approved(platform: Platform, did: str | None) -> None:
     org = platform.org(ALICE, "Uni")
     requested = platform.service.request_capability(ALICE, org, "ISSUER", credential_types=["UniversityDegree"],
-                                                    purpose="diplomas", issuer_did=did if did != "did:web:" else None)
+                                                    purpose="diplomas", issuer_did=did if did != "did:web:" else None, authorizations=authorizations(["UniversityDegree"]))
     if did == "did:web:":
         platform.db[CAPABILITIES].update_one({"_id": requested["_id"]}, {"$set": {"details.issuerDid": did}})
     with pytest.raises(OrganizationStateError, match="did:web"):
@@ -260,12 +261,12 @@ def test_one_did_and_one_client_id_belong_to_one_organization(platform: Platform
     platform.org(ALICE, "Uni", issuer_did=UNI_DID, client_id="verify.uni.example")
     corp = platform.org(CAROL, "Corp")
     same_did = platform.service.request_capability(CAROL, corp, "ISSUER", credential_types=["X"], purpose="p",
-                                                   issuer_did=UNI_DID)
+                                                   issuer_did=UNI_DID, authorizations=authorizations(["X"]))
     with pytest.raises(OrganizationStateError, match="Another organization"):
         platform.approve(same_did["_id"])
     same_client = platform.service.request_capability(CAROL, corp, "VERIFIER", credential_types=["X"], purpose="p",
                                                       client_id="verify.uni.example",
-                                                      redirect_uris=["https://corp.example/cb"], requested_claims=["Unvan"])
+                                                      redirect_uris=["https://corp.example/cb"], requested_claims=["Unvan"], data_protection=DATA_PROTECTION)
     with pytest.raises(OrganizationStateError, match="Another organization"):
         platform.approve(same_client["_id"])
 

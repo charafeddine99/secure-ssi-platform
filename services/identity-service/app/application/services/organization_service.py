@@ -49,6 +49,9 @@ from app.domain.auth import AuthenticatedPrincipal
 from app.domain.permissions import PLATFORM_ROLES
 from app.domain.organization import (
     CAPABILITY_FOR_PERMISSION,
+    MAX_RETENTION_DAYS,
+    AuthorizationBasis,
+    LegalBasis,
     DEFAULT_VERIFICATION_VALIDITY_DAYS,
     MINIMUM_EVIDENCE_LENGTH,
     REVIEWED_STATUSES,
@@ -90,6 +93,8 @@ _TYPE = re.compile(r"^[A-Za-z0-9._:-]{1,100}$")
 #: A claim name inside credentialSubject (letters of any script, digits, space, . : _ -).
 _CLAIM = re.compile(r"^[^\W][\w .:-]{0,99}$")
 MAX_VERIFIER_CLAIMS = 30
+_REFERENCE = re.compile(r"^\S[\s\S]{2,299}$")
+_HTTPS_URL = re.compile(r"^https://[^\s/]+\.[^\s]+$")
 _INDEXES = {
     MEMBERSHIPS: [IndexModel([("organizationId", ASCENDING), ("userId", ASCENDING)], unique=True,
                              name="uq_membership_org_user"),
@@ -640,7 +645,16 @@ class OrganizationService:
     def request_capability(self, principal: AuthenticatedPrincipal, organization_id: str, capability: str,
                            *, credential_types: list[str], purpose: str, issuer_did: str | None = None,
                            client_id: str | None = None, redirect_uris: list[str] | None = None,
-                           requested_claims: list[str] | None = None) -> dict[str, Any]:
+                           requested_claims: list[str] | None = None,
+                           authorizations: list[dict[str, Any]] | None = None,
+                           data_protection: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Ask trust review for an issuer or verifier capability.
+
+        STEP 4: an issuer names, for every credential type, why it may issue it (accreditation, mandate,
+        licence or its own records) and where that can be checked; existing as an organization is not enough.
+        A verifier states its legal basis, how long it keeps what it receives, its privacy policy, a contact
+        and the scope it acts in. The server refuses a request without them.
+        """
         self.access(principal, organization_id, OrgPermission.ORGANIZATION_MANAGE)
         kind = CapabilityType(capability)
         if not credential_types or any(not _TYPE.fullmatch(t) for t in credential_types):
@@ -650,6 +664,7 @@ class OrganizationService:
             if issuer_did and not _DID.fullmatch(issuer_did):
                 raise OrganizationStateError("The issuer identifier must be a DID.")
             details["issuerDid"] = issuer_did
+            details["authorizations"] = _authorizations(authorizations, details["credentialTypes"])
         else:
             if not client_id or not _CLIENT_ID.fullmatch(client_id):
                 raise OrganizationStateError("A verifier needs a client identifier.")
@@ -660,6 +675,7 @@ class OrganizationService:
                 raise OrganizationStateError(f"List up to {MAX_VERIFIER_CLAIMS} claim names, one per field.")
             # Claim minimization (TASK 18): the review sees exactly which fields this verifier may ask for.
             details["requestedClaims"] = claims
+            details["dataProtection"] = _data_protection(data_protection)
         if self._db[CAPABILITIES].find_one({"organizationId": organization_id, "type": kind.value,
                                             "status": {"$in": ["PENDING", "ACTIVE"]}}):
             raise OrganizationStateError(f"An {kind.value.lower()} capability is already pending or active.")
@@ -804,7 +820,12 @@ class OrganizationService:
         return stored
 
     def decide_capability(self, reviewer: AuthenticatedPrincipal, capability_id: str, decision: str,
-                          note: str, trust_hook: TrustHook | None = None) -> dict[str, Any]:
+                          note: str, trust_hook: TrustHook | None = None, *, authority_verified: bool = False,
+                          authority_evidence: str = "", approved_credential_types: list[str] | None = None,
+                          ) -> dict[str, Any]:
+        """APPROVE needs the reviewer to confirm the capability-specific checks (STEP 4) and say what was
+        checked: for an issuer the authorization behind each credential type, for a verifier its purpose, data
+        protection statement and claims. The reviewer may approve fewer credential types than were asked for."""
         capability = self._db[CAPABILITIES].find_one({"_id": capability_id})
         if capability is None:
             raise OrganizationNotFoundError("Capability not found.")
@@ -825,6 +846,31 @@ class OrganizationService:
             self._require_unique_identity(capability)
         new_status = allowed[decision][1]
         now = self._now()
+        changes: dict[str, Any] = {}
+        if decision == "APPROVE":
+            details = dict(capability.get("details") or {})
+            if not authority_verified or len(authority_evidence.strip()) < MINIMUM_EVIDENCE_LENGTH:
+                what = ("the authorization behind each credential type" if capability["type"] == "ISSUER"
+                        else "the purpose, data protection statement and requested claims")
+                raise OrganizationStateError(f"Approval needs {what} checked, and what was checked written down.")
+            if capability["type"] == "ISSUER" and not details.get("authorizations"):
+                raise OrganizationStateError(
+                    "This issuer request names no authorization per credential type; it must be requested again.")
+            if capability["type"] == "VERIFIER" and not details.get("dataProtection"):
+                raise OrganizationStateError(
+                    "This verifier request has no data protection statement; it must be requested again.")
+            requested = list(details.get("credentialTypes") or [])
+            approved = sorted(set(approved_credential_types)) if approved_credential_types is not None else requested
+            if not approved or not set(approved) <= set(requested):
+                raise OrganizationStateError("Approve only credential types the organization asked for.")
+            details["credentialTypes"] = approved
+            details["requestedCredentialTypes"] = requested
+            if details.get("authorizations"):
+                details["authorizations"] = [a for a in details["authorizations"] if a["credentialType"] in approved]
+            changes = {"details": details, "approval": {"authorityVerified": True,
+                                                        "authorityEvidence": authority_evidence.strip(),
+                                                        "reviewerId": reviewer.id, "decidedAt": now}}
+            capability = {**capability, "details": details}
         if decision == "REJECT":
             trust_hook = None  # rejecting a request changes no trust
         if trust_hook is not None and new_status in _TRUST_REMOVING:  # remove trust before storing
@@ -832,7 +878,8 @@ class OrganizationService:
         result = self._db[CAPABILITIES].update_one(
             {"_id": capability_id, "status": capability["status"]},
             {"$set": {"status": new_status, "decisionNote": note.strip(), "decidedBy": reviewer.id, "updatedAt": now,
-                      "history": [*capability.get("history", []), {"status": new_status, "by": reviewer.id, "at": now}]}})
+                      "history": [*capability.get("history", []), {"status": new_status, "by": reviewer.id, "at": now}],
+                      **changes}})
         if result.matched_count != 1:
             raise OrganizationStateError("The capability changed meanwhile. Reload and try again.")
         if trust_hook is not None and new_status not in _TRUST_REMOVING:  # grant trust after storing
@@ -840,7 +887,7 @@ class OrganizationService:
         self._record("CAPABILITY_DECIDED", capability["organizationId"], reviewer.id,
                      {"organizationId": capability["organizationId"], "capability": capability["type"],
                       "decision": decision})
-        return {**capability, "status": new_status}
+        return {**capability, **changes, "status": new_status}
 
     def issuer_readiness(self, capability: dict[str, Any]) -> dict[str, Any]:
         """Technical readiness of an issuer capability, kept apart from the legal decision (TASK 17).
@@ -910,6 +957,56 @@ class OrganizationService:
 
     def _now(self) -> datetime:
         return self._clock().astimezone(UTC)
+
+
+def _authorizations(items: list[dict[str, Any]] | None, credential_types: list[str]) -> list[dict[str, str]]:
+    """One authorization per requested credential type: its basis and a reference a reviewer can check."""
+    cleaned: dict[str, dict[str, str]] = {}
+    for item in items or []:
+        kind = str(item.get("credentialType") or item.get("credential_type") or "").strip()
+        basis = str(item.get("basis") or "").strip()
+        reference = str(item.get("reference") or "").strip()
+        if kind in cleaned:
+            raise OrganizationStateError(f"{kind} is listed twice.")
+        try:
+            basis = AuthorizationBasis(basis).value
+        except ValueError:
+            raise OrganizationStateError(f"Unknown authorization basis for {kind or 'a credential type'}.") from None
+        if not _REFERENCE.fullmatch(reference):
+            raise OrganizationStateError(f"Give a checkable reference (3-300 characters) for {kind}.")
+        cleaned[kind] = {"credentialType": kind, "basis": basis, "reference": reference}
+    if set(cleaned) != set(credential_types):
+        missing = sorted(set(credential_types) - set(cleaned))
+        extra = sorted(set(cleaned) - set(credential_types))
+        raise OrganizationStateError(
+            "Every credential type needs exactly one authorization"
+            + (f"; missing: {', '.join(missing)}" if missing else "")
+            + (f"; not requested: {', '.join(extra)}" if extra else "") + ".")
+    return [cleaned[kind] for kind in sorted(cleaned)]
+
+
+def _data_protection(statement: dict[str, Any] | None) -> dict[str, Any]:
+    """The verifier's data protection statement; all of it is required."""
+    statement = statement or {}
+    get = lambda *names: next((statement[n] for n in names if statement.get(n) is not None), None)  # noqa: E731
+    try:
+        legal_basis = LegalBasis(str(get("legalBasis", "legal_basis") or "")).value
+    except ValueError:
+        raise OrganizationStateError("A verifier must state its legal basis for asking holders for data.") from None
+    retention = get("retentionDays", "retention_days")
+    if not isinstance(retention, int) or isinstance(retention, bool) or not 0 <= retention <= MAX_RETENTION_DAYS:
+        raise OrganizationStateError(f"State how many days received data is kept (0-{MAX_RETENTION_DAYS}).")
+    policy = str(get("privacyPolicyUrl", "privacy_policy_url") or "").strip()
+    if not _HTTPS_URL.fullmatch(policy) or len(policy) > 500:
+        raise OrganizationStateError("Give the HTTPS address of the verifier's privacy policy.")
+    contact = str(get("controllerContact", "controller_contact") or "").strip()
+    scope = str(get("scope") or "").strip()
+    if not 3 <= len(contact) <= 300:
+        raise OrganizationStateError("Give a contact for data protection questions.")
+    if not 10 <= len(scope) <= 1000:
+        raise OrganizationStateError("Describe the scope the verifier acts in (10-1000 characters).")
+    return {"legalBasis": legal_basis, "retentionDays": retention, "privacyPolicyUrl": policy,
+            "controllerContact": contact, "scope": scope}
 
 
 def _not_platform_staff(principal: AuthenticatedPrincipal) -> None:
