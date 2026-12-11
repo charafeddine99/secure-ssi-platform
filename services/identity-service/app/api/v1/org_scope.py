@@ -43,6 +43,8 @@ class IssuerScope:
     principal: AuthenticatedPrincipal
     issuer_did: str
     organization_id: str
+    # STEP 7 (scenario 8): the credential types the trust review approved; nothing else is offered.
+    approved_types: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -68,10 +70,12 @@ class IssuerResolver:
     def resolve(self, org_permission: OrgPermission) -> IssuerScope:
         organization, capability = self.organizations.acting_scope(
             self.principal, org_permission, self.organization_id)
-        issuer_did = (capability.get("details") or {}).get("issuerDid")
+        details = capability.get("details") or {}
+        issuer_did = details.get("issuerDid")
         if not isinstance(issuer_did, str) or not issuer_did.startswith("did:web:"):
             raise OrganizationStateError("The organization's issuer capability has no did:web identifier.")
-        return IssuerScope(self.principal, issuer_did, organization["_id"])
+        return IssuerScope(self.principal, issuer_did, organization["_id"],
+                           tuple(details.get("credentialTypes") or ()))
 
 
 def get_issuer_resolver(

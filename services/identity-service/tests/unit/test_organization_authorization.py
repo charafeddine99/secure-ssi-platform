@@ -63,8 +63,10 @@ class Platform:
         self.service.decide_organization(REVIEWER_2, org, "APPROVE", entity_verified=True, entity_evidence="official register entry",
                                          representative_verified=True, representative_evidence="confirmed by phone call", note="ok")
         if issuer_did:
-            self.approve(self.service.request_capability(admin, org, "ISSUER", credential_types=["UniversityDegree"],
-                                                         purpose="diplomas", issuer_did=issuer_did, authorizations=authorizations(["UniversityDegree"]))["_id"])
+            # STEP 7: offers and signatures are limited to approved types; the sample issuer offers affiliations too.
+            issued = ["UniversityAffiliationCredential", "UniversityDegree"]
+            self.approve(self.service.request_capability(admin, org, "ISSUER", credential_types=issued,
+                                                         purpose="diplomas", issuer_did=issuer_did, authorizations=authorizations(issued))["_id"])
         if client_id:
             self.approve(self.service.request_capability(
                 admin, org, "VERIFIER", credential_types=["UniversityDegree", "QualifiedElectronicAttestationCredential"],

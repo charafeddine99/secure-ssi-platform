@@ -85,6 +85,12 @@ def create_credential_offer(
         raise PermissionDeniedError(
             "This issuer has no configured credential signing key."
         )
+    # Scenario 8: being a real, verified issuer is not enough; each type needs the approved authorization.
+    not_approved = sorted(set(payload.credential_configuration_ids) - set(scope.approved_types))
+    if not_approved:
+        raise PermissionDeniedError(
+            "The organization is not approved to issue: " + ", ".join(not_approved) + "."
+        )
     try:
         offer = service.create_offer(
             issuer_did=issuer_did,

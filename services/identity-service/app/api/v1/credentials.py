@@ -178,6 +178,15 @@ def sign_credential(
         raise PermissionDeniedError(
             "The credential issuer does not match the authenticated issuer scope."
         )
+    # Scenario 8: every specific type of the credential must be one the trust review approved.
+    raw_types = envelope.credential.get("type") if isinstance(envelope.credential, dict) else None
+    types = [raw_types] if isinstance(raw_types, str) else list(raw_types or [])
+    not_approved = sorted({t for t in types if isinstance(t, str) and t != "VerifiableCredential"}
+                          - set(scope.approved_types))
+    if not_approved:
+        raise PermissionDeniedError(
+            "The organization is not approved to issue: " + ", ".join(not_approved) + "."
+        )
     credential = service.sign_credential(envelope.credential)
     return CredentialSignResponse(credential=credential)
 
