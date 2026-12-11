@@ -39,6 +39,8 @@ export const TrustRegistryPage: React.FC = () => {
   const [types, setTypes] = React.useState("UniversityAffiliationCredential");
   const [days, setDays] = React.useState("365");
   const [adding, setAdding] = React.useState(false);
+  const [dualOperation, setDualOperation] = React.useState("");
+  const [dualToken, setDualToken] = React.useState("");
   const [addError, setAddError] = React.useState<string | null>(null);
   const [action, setAction] = React.useState<{ record: TrustRecord; kind: "suspend" | "revoke" } | null>(null);
   const [reason, setReason] = React.useState("");
@@ -55,8 +57,8 @@ export const TrustRegistryPage: React.FC = () => {
     if (!Number.isInteger(validDays) || validDays < 1 || validDays > 3650) { setAddError("Validity must be 1 to 3650 days."); return; }
     setAdding(true);
     try {
-      await withStepUp("trust.registry.write", did.trim(), (token) => registerTrustedIssuer({ issuerDid: did.trim(), organizationName: org.trim(), permittedCredentialTypes: typeList, validDays }, token));
-      setDid(""); setOrg("");
+      await withStepUp("trust.registry.write", did.trim(), (token) => registerTrustedIssuer({ issuerDid: did.trim(), organizationName: org.trim(), permittedCredentialTypes: typeList, validDays }, token, { operationId: dualOperation.trim(), token: dualToken.trim() }));
+      setDid(""); setOrg(""); setDualOperation(""); setDualToken("");
       toast("success", "Issuer added to the trust registry.");
       records.reload();
     } catch (error) {
@@ -124,7 +126,8 @@ export const TrustRegistryPage: React.FC = () => {
       {canManage ? (
         <form onSubmit={onRegister} noValidate>
           <Card
-            title="Register an issuer"
+            title="Register an issuer by hand (break-glass)"
+            subtitle="Issuers normally enter the registry when two reviewers verify their organization and approve a capability. A hand-written record needs a second administrator's approval for this DID (dual control) and can never claim to come from organization verification."
             footer={<div className="d-flex justify-content-end"><Button type="submit" loading={adding} icon={<IconPlus aria-hidden="true" />}>Register issuer</Button></div>}
           >
             <div className="row">
@@ -132,6 +135,8 @@ export const TrustRegistryPage: React.FC = () => {
               <TextField groupClassName="col-md-6 mb-3" label="Organisation name" value={org} onChange={(e) => setOrg(e.target.value)} required />
               <TextField groupClassName="col-md-8 mb-3" label="Permitted credential types" hint="Comma-separated configuration IDs." value={types} onChange={(e) => setTypes(e.target.value)} required />
               <TextField groupClassName="col-md-4 mb-3" label="Valid for (days)" type="number" min={1} max={3650} value={days} onChange={(e) => setDays(e.target.value)} required />
+              <TextField groupClassName="col-md-6 mb-3" className="font-monospace" label="Dual-control operation ID" hint="TRUST_REGISTRY_DIRECT_WRITE for this DID, approved by another administrator." value={dualOperation} onChange={(e) => setDualOperation(e.target.value)} spellCheck={false} autoComplete="off" />
+              <TextField groupClassName="col-md-6 mb-3" className="font-monospace" label="Dual-control token" type="password" value={dualToken} onChange={(e) => setDualToken(e.target.value)} spellCheck={false} autoComplete="off" />
             </div>
             {addError && <Alert tone="danger" live="assertive" title="Issuer not registered">{addError}</Alert>}
           </Card>

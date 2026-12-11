@@ -87,6 +87,7 @@ class DualControlRequest(ApiModel):
         "KEY_DESTRUCTION",
         "PLATFORM_RESTORE",
         "BACKUP_KEY_ROTATION",
+        "TRUST_REGISTRY_DIRECT_WRITE",
     ]
     target: str = Field(min_length=3, max_length=512)
     reason: str = Field(min_length=3, max_length=500)
