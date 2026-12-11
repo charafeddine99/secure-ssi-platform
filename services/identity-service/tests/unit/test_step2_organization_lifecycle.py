@@ -55,6 +55,7 @@ ALICE = person("a" * 24, "alice@uni.example")
 BOB = person("b" * 24, "bob@uni.example")
 MALLORY = person("e" * 24, "mallory@elsewhere.example")
 REVIEWER = person("d" * 24, "reviewer@platform.example", Role.ADMIN)
+REVIEWER_2 = person("9" * 24, "second-reviewer@platform.example", Role.ADMIN)  # STEP 5: two approvals
 EVIDENCE = {"entity_verified": True, "entity_evidence": "official register entry",
             "representative_verified": True, "representative_evidence": "confirmed by phone call"}
 
@@ -99,6 +100,7 @@ class Platform:
     def verified(self, *, issuer: bool = True) -> str:
         org = self.apply()["_id"]
         self.service.decide_organization(REVIEWER, org, "APPROVE", **EVIDENCE, note="ok", trust_hook=self.hook)
+        self.service.decide_organization(REVIEWER_2, org, "APPROVE", **EVIDENCE, note="ok", trust_hook=self.hook)
         if issuer:
             cap = self.service.request_capability(ALICE, org, "ISSUER", credential_types=["UniversityDegree"],
                                                   purpose="diplomas", issuer_did=UNI_DID, authorizations=authorizations(["UniversityDegree"]))["_id"]
@@ -172,8 +174,10 @@ def test_approval_writes_a_verification_record_and_an_expiry(platform: Platform)
     org = platform.verified(issuer=False)
     stored = platform.db[ORGANIZATIONS].find_one({"_id": org})
     assert stored["status"] == "VERIFIED"
-    automated, manual = platform.records(org)
-    assert manual["method"] == "MANUAL_REVIEW" and manual["outcome"] == "VERIFIED" and manual["actor"] == REVIEWER.id
+    automated, first, manual = platform.records(org)
+    assert first["outcome"] == "FIRST_APPROVAL" and first["actor"] == REVIEWER.id  # STEP 5
+    assert manual["method"] == "MANUAL_REVIEW" and manual["outcome"] == "VERIFIED" and manual["actor"] == REVIEWER_2.id
+    assert manual["evidence"]["approvedBy"] == [REVIEWER.id, REVIEWER_2.id]
     assert manual["evidence"]["entityEvidence"] == "official register entry"
     assert stored["verification"]["recordId"] == manual["_id"]
     assert stored["verification"]["validUntil"] == platform.clock.value + timedelta(days=365)
@@ -261,6 +265,7 @@ def test_expire_due_sweeps_only_what_ran_out(platform: Platform) -> None:
         official_domain=None, website=None, official_contact="line", applicant_title="Director",
         authority_evidence="letter", requested_capabilities=[], intended_use="checks")["_id"]
     platform.service.decide_organization(REVIEWER, young, "APPROVE", **EVIDENCE, note="ok")
+    platform.service.decide_organization(REVIEWER_2, young, "APPROVE", **EVIDENCE, note="ok")
     platform.clock.value += timedelta(days=200)
     assert platform.service.expire_due() == [old]
     assert platform.status(old) == "EXPIRED" and platform.status(young) == "VERIFIED"
@@ -275,6 +280,7 @@ def test_reverification_goes_back_through_review(issuing: tuple[Platform, str]) 
     again = platform.service.request_reverification(ALICE, org)
     assert again["status"] == "PENDING_MANUAL_REVIEW"
     platform.service.decide_organization(REVIEWER, org, "APPROVE", **EVIDENCE, note="re-verified")
+    platform.service.decide_organization(REVIEWER_2, org, "APPROVE", **EVIDENCE, note="re-verified")
     stored = platform.db[ORGANIZATIONS].find_one({"_id": org})
     assert stored["status"] == "VERIFIED" and stored["verification"]["validUntil"] > platform.clock.value
     assert platform.service.acting_scope(BOB, OrgPermission.CREDENTIAL_ISSUE)[0]["_id"] == org
@@ -298,6 +304,7 @@ def test_a_legacy_submitted_application_is_in_the_review_queue_and_can_be_decide
     platform.db[ORGANIZATIONS].update_one({"_id": org}, {"$set": {"status": "SUBMITTED"}})
     assert [row["_id"] for row in platform.service.review_queue("PENDING_MANUAL_REVIEW")] == [org]
     platform.service.decide_organization(REVIEWER, org, "APPROVE", **EVIDENCE, note="ok")
+    platform.service.decide_organization(REVIEWER_2, org, "APPROVE", **EVIDENCE, note="ok")
     assert platform.status(org) == "VERIFIED"
 
 
@@ -356,11 +363,13 @@ def test_http_draft_submit_review_and_records(http: Http) -> None:
     assert [item["organization"]["organizationId"] for item in queue.json()] == [org]
     approve = {"decision": "APPROVE", "entityVerified": True, "entityEvidence": "official register entry",
                "representativeVerified": True, "representativeEvidence": "confirmed by phone", "note": "ok"}
-    decided = http.as_(REVIEWER).post(f"/api/v1/trust-review/organizations/{org}/decision", json=approve)
+    first = http.as_(REVIEWER).post(f"/api/v1/trust-review/organizations/{org}/decision", json=approve)
+    assert first.json()["status"] == "PENDING_MANUAL_REVIEW" and first.json()["awaitingSecondApproval"] is True
+    decided = http.as_(REVIEWER_2).post(f"/api/v1/trust-review/organizations/{org}/decision", json=approve)
     assert decided.status_code == 200 and decided.json()["status"] == "VERIFIED"
     assert decided.json()["verificationExpiresAt"]
     records = http.as_(REVIEWER).get(f"/api/v1/trust-review/organizations/{org}/verifications")
-    assert [r["method"] for r in records.json()] == ["AUTOMATED", "MANUAL_REVIEW"]
+    assert [r["method"] for r in records.json()] == ["AUTOMATED", "MANUAL_REVIEW", "MANUAL_REVIEW"]
     assert http.as_(ALICE).get(f"/api/v1/trust-review/organizations/{org}/verifications").status_code == 403
     assert http.as_(REVIEWER).get("/api/v1/trust-review/organizations?status=ACTIVE").json()[0]["organization"]["status"] == "VERIFIED"
 

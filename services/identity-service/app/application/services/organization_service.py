@@ -740,6 +740,9 @@ class OrganizationService:
                             trust_hook: TrustHook | None = None) -> dict[str, Any]:
         """Two separate checks: does the organization exist, and may the applicant act for it.
 
+        STEP 5: verifying an organization takes two different reviewers. The first APPROVE is stored as a
+        pending approval and the organization stays in PENDING_MANUAL_REVIEW; only a second APPROVE by someone
+        else verifies it. A REJECT by either ends the review (refusing trust needs one person).
         APPROVE and REJECT end a manual review (PENDING_MANUAL_REVIEW); each writes a Verification Record.
         APPROVE starts a verification valid for the configured period. SUSPEND, REINSTATE and REVOKE act on
         a verified organization; REVOKE also ends an expired one.
@@ -778,6 +781,16 @@ class OrganizationService:
                   "representativeEvidence": representative_evidence.strip(), "note": note.strip(),
                   "reviewerId": reviewer.id, "decidedAt": now}
         extra: dict[str, Any] = {"review": review}
+        if decision == "APPROVE":
+            first = organization.get("pendingApproval")
+            if not first:
+                return self._first_approval(reviewer, organization, review, current)
+            if first.get("reviewerId") == reviewer.id:
+                raise OrganizationForbiddenError("A second, different reviewer must approve this organization.")
+            extra["approvals"] = [first, review]
+            extra["pendingApproval"] = None
+        if decision == "REJECT":
+            extra["pendingApproval"] = None
         if decision in {"APPROVE", "REJECT"}:
             valid_until = now + self._validity if decision == "APPROVE" else None
             record = self._verification_record(
@@ -786,7 +799,9 @@ class OrganizationService:
                 actor=reviewer.id, detail=note.strip(), valid_until=valid_until,
                 evidence={"entityVerified": entity_verified, "entityEvidence": entity_evidence.strip(),
                           "representativeVerified": representative_verified,
-                          "representativeEvidence": representative_evidence.strip()})
+                          "representativeEvidence": representative_evidence.strip(),
+                          **({"approvedBy": [a["reviewerId"] for a in extra["approvals"]]}
+                             if decision == "APPROVE" else {})})
             if decision == "APPROVE":
                 extra["verification"] = {"recordId": record["_id"], "method": VerificationMethod.MANUAL_REVIEW.value,
                                          "verifiedAt": now, "validUntil": valid_until}
@@ -817,6 +832,30 @@ class OrganizationService:
         self._record("ORGANIZATION_DECIDED", organization_id, reviewer.id,
                      {"organizationId": organization_id, "decision": decision, "from": current.value,
                       "to": new_status.value})
+        return stored
+
+    def _first_approval(self, reviewer: AuthenticatedPrincipal, organization: dict[str, Any],
+                        review: dict[str, Any], current: OrganizationStatus) -> dict[str, Any]:
+        """Store the first of two approvals; the organization is not verified yet."""
+        now = self._now()
+        entry = {"status": current.value, "by": reviewer.id, "at": now, "from": current.value,
+                 "reason": "trust review: first approval, a second reviewer must approve"}
+        result = self._db[ORGANIZATIONS].update_one(
+            {"_id": organization["_id"], "status": organization["status"], "pendingApproval": None},
+            {"$set": {"pendingApproval": review, "updatedAt": now,
+                      "history": [*organization.get("history", []), entry]}})
+        if result.matched_count != 1:
+            raise OrganizationStateError("The organization changed meanwhile. Reload and try again.")
+        self._verification_record(
+            organization["_id"], method=VerificationMethod.MANUAL_REVIEW, outcome=VerificationOutcome.FIRST_APPROVAL,
+            actor=reviewer.id, detail=review["note"],
+            evidence={key: review[key] for key in ("entityVerified", "entityEvidence", "representativeVerified",
+                                                   "representativeEvidence")})
+        self._record("ORGANIZATION_DECIDED", organization["_id"], reviewer.id,
+                     {"organizationId": organization["_id"], "decision": "APPROVE_FIRST", "from": current.value,
+                      "to": current.value})
+        stored = self._db[ORGANIZATIONS].find_one({"_id": organization["_id"]})
+        assert stored is not None
         return stored
 
     def decide_capability(self, reviewer: AuthenticatedPrincipal, capability_id: str, decision: str,

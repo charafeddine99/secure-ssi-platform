@@ -96,6 +96,7 @@ EVENT_TYPES: dict[str, EventType] = {
         trust__changed=("SUCCESS", "MEDIUM"),
         admin__scope_changed=("SUCCESS", "MEDIUM"),
         admin__invited=("SUCCESS", "MEDIUM"),
+        admin__invitation_approved=("SUCCESS", "MEDIUM"),
         account__registered=("SUCCESS", "INFO"),
         onboarding__requested=("SUCCESS", "INFO"),
         onboarding__approved=("SUCCESS", "MEDIUM"),

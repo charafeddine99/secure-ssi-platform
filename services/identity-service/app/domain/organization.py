@@ -155,6 +155,8 @@ class VerificationOutcome(StrEnum):
     ENTITY_MATCHED = "ENTITY_MATCHED"
     #: An official register did not find the entity. A reviewer decides; nothing is rejected automatically.
     ENTITY_NOT_MATCHED = "ENTITY_NOT_MATCHED"
+    #: STEP 5: the first of two reviewers approved; a second, different reviewer must approve as well.
+    FIRST_APPROVAL = "FIRST_APPROVAL"
 
 
 #: How long one verification stays valid unless configured otherwise (IDENTITY_ORGANIZATION_VERIFICATION_VALIDITY_DAYS).

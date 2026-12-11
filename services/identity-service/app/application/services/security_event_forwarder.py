@@ -61,6 +61,7 @@ EVENT_MAP = {
     "ONBOARDING_APPROVED": "onboarding.approved",
     "ONBOARDING_REJECTED": "onboarding.rejected",
     "ADMIN_INVITED": "admin.invited",
+    "ADMIN_INVITATION_APPROVED": "admin.invitation_approved",
     "PLATFORM_BACKUP_CREATED": "backup.created",
     "PLATFORM_BACKUP_FAILED": "backup.failed",
     "PLATFORM_BACKUP_VERIFIED": "backup.verified",

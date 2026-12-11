@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Path, status
 from pydantic import Field
 
 from app.api.v1.dependencies import (
@@ -90,6 +90,18 @@ class InviteRequest(ApiModel):
 class InviteResponse(ApiModel):
     invitation_code: str
     expires_at: datetime
+    invitation_id: str
+    #: STEP 5: the code works only after a second administrator approved the invitation.
+    approval_required: bool = True
+
+
+class PendingInvitation(ApiModel):
+    invitation_id: str
+    email: str
+    role: str
+    invited_by: str
+    approved_by: str | None
+    expires_at: datetime
 
 
 def _self_registration_enabled(settings: Any) -> bool:
@@ -148,7 +160,9 @@ def register_account(
     if payload.role == "admin":
         now = datetime.now(UTC)
         claimed = database[INVITATIONS_COLLECTION].find_one_and_update(
-            {"_id": _digest(payload.invitation_code or ""), "email": email, "usedAt": None, "expiresAt": {"$gte": now}},
+            # STEP 5: only an invitation a second administrator approved can be used.
+            {"_id": _digest(payload.invitation_code or ""), "email": email, "usedAt": None, "expiresAt": {"$gte": now},
+             "approvedBy": {"$ne": None}},
             {"$set": {"usedAt": now}},
         )
         if claimed is None:
@@ -186,14 +200,68 @@ def invite_administrator(
     step_up: StepUpService = Depends(get_step_up_service),
     step_up_token: Annotated[str | None, Header(alias="X-Step-Up-Token")] = None,
 ) -> InviteResponse:
-    """The code is shown once. Only its digest is stored."""
+    """The code is shown once. Only its digest is stored.
+
+    STEP 5: the invitation stays unusable until a second, different administrator approves it
+    (``POST /admin/invitations/{id}/approve``), so one account alone cannot create another privileged one.
+    """
     email = payload.email.strip().casefold()
     step_up.require(principal, step_up_token, action="admin.invite", resource=email)
     code = secrets.token_urlsafe(32)
+    invitation_id = "ainv_" + secrets.token_urlsafe(12)
     expires = datetime.now(UTC) + INVITATION_LIFETIME
     manager.database[INVITATIONS_COLLECTION].insert_one({
-        "_id": _digest(code), "email": email, "invitedBy": principal.id,
+        "_id": _digest(code), "invitationId": invitation_id, "email": email, "invitedBy": principal.id,
+        "approvedBy": None, "approvedAt": None,
         "expiresAt": expires, "usedAt": None, "createdAt": datetime.now(UTC), "role": payload.role,
     })
-    _audit(audit_events, AuditEventType.ADMIN_INVITED, _digest(email), principal.id, {"role": payload.role})
-    return InviteResponse(invitation_code=code, expires_at=expires)
+    _audit(audit_events, AuditEventType.ADMIN_INVITED, _digest(email), principal.id,
+           {"role": payload.role, "invitationId": invitation_id})
+    return InviteResponse(invitation_code=code, expires_at=expires, invitation_id=invitation_id)
+
+
+@router.get("/admin/invitations", response_model=list[PendingInvitation])
+def list_admin_invitations(
+    principal: AuthenticatedPrincipal = Depends(require_permission(Permission.ADMIN_USERS_WRITE)),
+    manager: Any = Depends(get_mongo_connection_manager),
+) -> list[PendingInvitation]:
+    """Open platform invitations (not used, not expired), so a second administrator can review them."""
+    now = datetime.now(UTC)
+    rows = manager.database[INVITATIONS_COLLECTION].find(
+        {"usedAt": None, "expiresAt": {"$gte": now}, "invitationId": {"$ne": None}})
+    return [PendingInvitation(invitation_id=row["invitationId"], email=row["email"], role=row.get("role") or "admin",
+                              invited_by=row["invitedBy"], approved_by=row.get("approvedBy"),
+                              expires_at=row["expiresAt"]) for row in rows]
+
+
+@router.post("/admin/invitations/{invitation_id}/approve", response_model=PendingInvitation)
+def approve_admin_invitation(
+    invitation_id: Annotated[str, Path(pattern=r"^ainv_[A-Za-z0-9_-]{8,40}$")],
+    principal: AuthenticatedPrincipal = Depends(require_permission(Permission.ADMIN_USERS_WRITE)),
+    manager: Any = Depends(get_mongo_connection_manager),
+    audit_events: AuditEventRepository = Depends(get_audit_event_repository),
+    step_up: StepUpService = Depends(get_step_up_service),
+    step_up_token: Annotated[str | None, Header(alias="X-Step-Up-Token")] = None,
+) -> PendingInvitation:
+    """The second approval. The inviter cannot approve their own invitation."""
+    step_up.require(principal, step_up_token, action="admin.invite.approve", resource=invitation_id)
+    collection = manager.database[INVITATIONS_COLLECTION]
+    now = datetime.now(UTC)
+    row = collection.find_one({"invitationId": invitation_id})
+    if row is None or row.get("usedAt") is not None or _aware(row["expiresAt"]) < now:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Invitation not found.")
+    if row["invitedBy"] == principal.id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="A second, different administrator must approve.")
+    approved = collection.find_one_and_update(
+        {"invitationId": invitation_id, "approvedBy": None, "usedAt": None},
+        {"$set": {"approvedBy": principal.id, "approvedAt": now}})
+    if approved is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="This invitation is already approved.")
+    _audit(audit_events, AuditEventType.ADMIN_INVITATION_APPROVED, _digest(row["email"]), principal.id,
+           {"role": row.get("role") or "admin", "invitationId": invitation_id, "invitedBy": row["invitedBy"]})
+    return PendingInvitation(invitation_id=invitation_id, email=row["email"], role=row.get("role") or "admin",
+                             invited_by=row["invitedBy"], approved_by=principal.id, expires_at=row["expiresAt"])
+
+
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)

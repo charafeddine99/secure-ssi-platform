@@ -30,6 +30,11 @@ _REVIEWER = AuthenticatedPrincipal(
     id="f" * 24, username="migration-reviewer@platform.example", display_name="Migration reviewer",
     roles=(Role.ADMIN,), permissions=permissions_for_roles((Role.ADMIN,)), authentication_source="test",
     session_id="s-migration-reviewer")
+#: STEP 5: verifying an organization takes two different reviewers.
+_REVIEWER_2 = AuthenticatedPrincipal(
+    id="e" * 24, username="migration-reviewer-2@platform.example", display_name="Second migration reviewer",
+    roles=(Role.ADMIN,), permissions=permissions_for_roles((Role.ADMIN,)), authentication_source="test",
+    session_id="s-migration-reviewer-2")
 
 
 def _founder(principal: AuthenticatedPrincipal) -> AuthenticatedPrincipal:
@@ -75,6 +80,10 @@ def back_with_organization(service: OrganizationService, principal: Authenticate
         requested_capabilities=[kind for kind, wanted in (("ISSUER", is_issuer), ("VERIFIER", is_verifier)) if wanted],
         intended_use="migrated legacy account")["_id"]
     service.decide_organization(_REVIEWER, organization, "APPROVE", entity_verified=True,
+                                entity_evidence="official register entry checked",
+                                representative_verified=True, representative_evidence="letter of authority checked",
+                                note="migration")
+    service.decide_organization(_REVIEWER_2, organization, "APPROVE", entity_verified=True,
                                 entity_evidence="official register entry checked",
                                 representative_verified=True, representative_evidence="letter of authority checked",
                                 note="migration")

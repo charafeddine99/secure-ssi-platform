@@ -108,6 +108,8 @@ class OrganizationView(ApiModel):
     created_at: datetime
     verified_at: datetime | None = None
     verification_expires_at: datetime | None = None
+    #: STEP 5: one reviewer approved; a second, different reviewer must approve before it is verified.
+    awaiting_second_approval: bool = False
 
 
 class MyOrganizationView(ApiModel):
@@ -168,6 +170,7 @@ class ReviewItem(ApiModel):
     entity_evidence_sources: list[str] = Field(default_factory=list)
     representative_evidence_sources: list[str] = Field(default_factory=list)
     jurisdiction_adapter: str = "GENERIC"
+    first_approval_by: str | None = None  # who gave the first of the two approvals (STEP 5)
 
 
 _ADAPTERS = default_adapters()
@@ -186,7 +189,8 @@ def _org(row: dict[str, Any]) -> OrganizationView:
         status=organization_status(row["status"]).value,
         requested_capabilities=row.get("application", {}).get("requestedCapabilities", []),
         created_at=row["createdAt"], verified_at=(row.get("verification") or {}).get("verifiedAt"),
-        verification_expires_at=(row.get("verification") or {}).get("validUntil"))
+        verification_expires_at=(row.get("verification") or {}).get("validUntil"),
+        awaiting_second_approval=bool(row.get("pendingApproval")))
 
 
 def _mem(row: dict[str, Any]) -> MembershipView:
@@ -423,7 +427,8 @@ def organization_queue(reviewer: Reviewer, service: Service,
                        entity_evidence_sources=list(_sources(row["organizationType"], row.get("jurisdiction"))["entity"]),
                        representative_evidence_sources=list(
                            _sources(row["organizationType"], row.get("jurisdiction"))["representative"]),
-                       jurisdiction_adapter=_ADAPTERS.resolve(row.get("jurisdiction")).code)
+                       jurisdiction_adapter=_ADAPTERS.resolve(row.get("jurisdiction")).code,
+                       first_approval_by=(row.get("pendingApproval") or {}).get("reviewerId"))
             for row in service.review_queue(organization_status(state).value)]
 
 

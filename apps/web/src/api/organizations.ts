@@ -27,6 +27,8 @@ export interface Organization {
   /** When trust review last verified the organization, and when that verification runs out. */
   verifiedAt?: string | null;
   verificationExpiresAt?: string | null;
+  /** STEP 5: one reviewer approved; a second, different reviewer must approve too. */
+  awaitingSecondApproval?: boolean;
 }
 
 /** The server's verification lifecycle; only a VERIFIED organization issues or verifies. */
@@ -135,6 +137,9 @@ export interface ReviewItem {
   /** Where to check, by hand, for this organization type. Nothing is queried automatically. */
   entityEvidenceSources?: string[];
   representativeEvidenceSources?: string[];
+  /** Country adapter used for the sources (STEP 3) and who gave the first of two approvals (STEP 5). */
+  jurisdictionAdapter?: string;
+  firstApprovalBy?: string | null;
 }
 
 /** Same rule as the identity service: an approval says which source was checked and what it showed. */

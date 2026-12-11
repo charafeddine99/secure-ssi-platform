@@ -39,6 +39,7 @@ BOB = person("b" * 24, "bob@uni.example")            # member, role varies per t
 CAROL = person("c" * 24, "carol@corp.example")       # ORG_ADMIN of the company
 DAVE = person("1" * 24, "dave@corp.example")
 REVIEWER = person("d" * 24, "reviewer@platform.example", Role.ADMIN)
+REVIEWER_2 = person("9" * 24, "second-reviewer@platform.example", Role.ADMIN)  # STEP 5: two approvals
 LEGACY_ISSUER = AuthenticatedPrincipal(id="2" * 24, username="legacy@uni.example", display_name="legacy",
                                        roles=(Role.ISSUER,), permissions=permissions_for_roles((Role.ISSUER,)),
                                        authentication_source="test", session_id="s-legacy", issuer_did=UNI_DID)
@@ -58,6 +59,8 @@ class Platform:
             official_domain=None, website=None, official_contact="official line", applicant_title="Registrar",
             authority_evidence="authorization letter", requested_capabilities=["ISSUER"], intended_use="diplomas")["_id"]
         self.service.decide_organization(REVIEWER, org, "APPROVE", entity_verified=True, entity_evidence="official register entry",
+                                         representative_verified=True, representative_evidence="confirmed by phone call", note="ok")
+        self.service.decide_organization(REVIEWER_2, org, "APPROVE", entity_verified=True, entity_evidence="official register entry",
                                          representative_verified=True, representative_evidence="confirmed by phone call", note="ok")
         if issuer_did:
             self.approve(self.service.request_capability(admin, org, "ISSUER", credential_types=["UniversityDegree"],

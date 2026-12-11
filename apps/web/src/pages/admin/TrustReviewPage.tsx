@@ -72,6 +72,7 @@ const OrganizationDecision: React.FC<{ item: ReviewItem; onDone: () => void }> =
       <p className="text-secondary small mb-2">{org.organizationType} · {org.jurisdiction} · registry: {org.registrationReference ?? "not given"} · domain: {org.officialDomain ?? "not given"} · capabilities asked: {org.requestedCapabilities.join(", ") || "none"}</p>
       <p className="small mb-1"><strong>Applicant</strong> {item.applicantTitle} (<code>{item.applicantUserId}</code>) · evidence: {item.authorityEvidence}</p>
       <p className="small mb-2"><strong>Official contact</strong> {item.officialContact} · <strong>Use</strong> {item.intendedUse}</p>
+      {item.organization.awaitingSecondApproval && <Alert tone="info" title="One approval recorded" className="mb-2">A second, different reviewer must approve before the organization is verified{item.firstApprovalBy ? ` (first approval by ${item.firstApprovalBy})` : ""}.</Alert>}
       <SourceList title="Where to check that it exists" sources={item.entityEvidenceSources} />
       <Checkbox label="The organization exists (checked in an official registry or founding law)" checked={entity} onChange={() => setEntity(!entity)} />
       <TextAreaField label="How the organization was verified" value={entityEvidence} onChange={(e) => setEntityEvidence(e.target.value)} maxLength={1000} />

@@ -37,6 +37,7 @@ def person(user_id: str, email: str, *roles: Role) -> AuthenticatedPrincipal:
 ALICE = person("a" * 24, "alice@uni.example")
 OUTSIDER = person("b" * 24, "someone@freemail.example")
 REVIEWER = person("d" * 24, "reviewer@platform.example", Role.ADMIN)
+REVIEWER_2 = person("9" * 24, "second-reviewer@platform.example", Role.ADMIN)  # STEP 5: two approvals
 
 
 class Registry:
@@ -192,6 +193,8 @@ def test_reverification_asks_the_adapter_again() -> None:
                               verification_validity=timedelta(days=30))
     org = apply(svc)["_id"]
     svc.decide_organization(REVIEWER, org, "APPROVE", entity_verified=True, entity_evidence="official register entry",
+                            representative_verified=True, representative_evidence="confirmed by phone call", note="ok")
+    svc.decide_organization(REVIEWER_2, org, "APPROVE", entity_verified=True, entity_evidence="official register entry",
                             representative_verified=True, representative_evidence="confirmed by phone call", note="ok")
     clock["now"] += timedelta(days=31)
     svc.expire_due()

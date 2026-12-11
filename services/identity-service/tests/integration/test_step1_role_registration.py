@@ -117,7 +117,8 @@ def test_invited_administrator_sign_up_works(signup: SignUp) -> None:
     now = datetime.now(UTC)
     signup.world.database[INVITATIONS_COLLECTION].insert_one({
         "_id": sha256(CODE.encode()).hexdigest(), "email": "admin@platform.example", "invitedBy": "a" * 24,
-        "expiresAt": now + timedelta(hours=24), "usedAt": None, "createdAt": now, "role": "admin"})
+        "expiresAt": now + timedelta(hours=24), "usedAt": None, "createdAt": now, "role": "admin",
+        "approvedBy": "b" * 24})  # STEP 5: a second administrator approved it
     created = signup.post("admin@platform.example", "admin", invitationCode=CODE)
     assert created.status_code == 202, created.text
     account = signup.account("admin@platform.example")

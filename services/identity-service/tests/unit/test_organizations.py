@@ -39,6 +39,7 @@ ALICE = person("a" * 24, "alice@uni.example")
 BOB = person("b" * 24, "bob@uni.example")
 CAROL = person("c" * 24, "carol@corp.example")
 REVIEWER = person("d" * 24, "reviewer@platform.example", Role.ADMIN)
+REVIEWER_2 = person("9" * 24, "second-reviewer@platform.example", Role.ADMIN)  # STEP 5: two approvals
 MALLORY = person("e" * 24, "mallory@elsewhere.example")
 
 APPLICATION = {
@@ -80,6 +81,7 @@ class World:
         assert created.status_code == 201, created.text
         org = created.json()["organizationId"]
         assert self.as_(REVIEWER).post(f"/api/v1/trust-review/organizations/{org}/decision", json=APPROVE).status_code == 200
+        assert self.as_(REVIEWER_2).post(f"/api/v1/trust-review/organizations/{org}/decision", json=APPROVE).status_code == 200
         return org
 
     def invite_and_join(self, org: str, admin: AuthenticatedPrincipal, member: AuthenticatedPrincipal, roles: list[str]) -> str:
@@ -113,7 +115,9 @@ def test_approval_needs_both_entity_and_representative_checks(world: World) -> N
     half = world.as_(REVIEWER).post(f"/api/v1/trust-review/organizations/{org}/decision",
                                     json={**APPROVE, "representativeVerified": False})
     assert half.status_code == 409 and half.json()["error"]["code"] == "ORGANIZATION_STATE_CONFLICT"
-    assert world.as_(REVIEWER).post(f"/api/v1/trust-review/organizations/{org}/decision", json=APPROVE).json()["status"] == "VERIFIED"
+    first = world.as_(REVIEWER).post(f"/api/v1/trust-review/organizations/{org}/decision", json=APPROVE).json()
+    assert first["status"] == "PENDING_MANUAL_REVIEW" and first["awaitingSecondApproval"] is True  # STEP 5
+    assert world.as_(REVIEWER_2).post(f"/api/v1/trust-review/organizations/{org}/decision", json=APPROVE).json()["status"] == "VERIFIED"
     assert world.as_(ALICE).get("/api/v1/organizations/mine").json()[0]["membership"]["status"] == "ACTIVE"
     assert ("ORGANIZATION_DECIDED", org) in world.events
 

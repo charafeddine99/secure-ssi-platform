@@ -32,6 +32,10 @@ class StepUpSettings:
     # Binding another authenticator needs a step-up token from one the account
     # already has (NIST SP 800-63B-4 4.1.2; OWASP MFA cheat sheet).
     factor_binding_step_up_required: bool = False
+    # STEP 5: platform staff (admin, trust reviewer, platform auditor) use their permissions only with a
+    # confirmed authenticator. Always on in production-like environments; IDENTITY_PRIVILEGED_MFA_REQUIRED
+    # turns it on elsewhere.
+    privileged_factor_required: bool = False
     # TASK 28: key versioning. New TOTP secrets are sealed under ``factor_key`` and tagged with its id;
     # ``previous_factor_keys`` (id -> key) only open older records until they are re-wrapped.
     factor_key_id: str = "1"
@@ -86,6 +90,7 @@ def load_step_up_settings(
         factor_binding_step_up_required=(
             production or _flag(values, "IDENTITY_FACTOR_BINDING_STEP_UP_REQUIRED")
         ),
+        privileged_factor_required=production or _flag(values, "IDENTITY_PRIVILEGED_MFA_REQUIRED"),
     )
 
 

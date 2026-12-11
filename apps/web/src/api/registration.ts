@@ -35,3 +35,14 @@ export async function inviteAdministrator(email: string, stepUpToken: string | n
   assertShape(typeof body?.invitationCode === "string", "invitation");
   return body.invitationCode as string;
 }
+
+/** STEP 5: an invitation works only after a second, different administrator approved it. */
+export interface PendingInvitation { invitationId: string; email: string; role: PlatformRole; invitedBy: string; approvedBy: string | null; expiresAt: string }
+
+export const listInvitations = () => apiRequest<PendingInvitation[]>("/api/v1/identity/admin/invitations");
+
+export const approveInvitation = (invitationId: string, stepUpToken: string | null) =>
+  apiRequest<PendingInvitation>(`/api/v1/identity/admin/invitations/${encodeURIComponent(invitationId)}/approve`, {
+    method: "POST",
+    headers: stepUpHeaders(stepUpToken),
+  });
