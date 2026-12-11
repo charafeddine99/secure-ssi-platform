@@ -36,6 +36,15 @@ from urllib.parse import urlsplit
 
 from pymongo import ASCENDING, IndexModel
 
+from app.application.services.organization_verification_adapters import (
+    AdapterRegistry,
+    DomainProbe,
+    SignalKind,
+    SignalOutcome,
+    default_adapters,
+    domain_signal,
+    email_domain_signal,
+)
 from app.domain.auth import AuthenticatedPrincipal
 from app.domain.permissions import PLATFORM_ROLES
 from app.domain.organization import (
@@ -143,8 +152,11 @@ class OrganizationService:
     def __init__(self, database: Any, *, clock: Callable[[], datetime], record: Recorder,
                  production: bool = False, signing_check: SigningCheck | None = None,
                  supported_credential_types: frozenset[str] | None = None,
-                 verification_validity: timedelta | None = None, trust_hook: TrustHook | None = None) -> None:
+                 verification_validity: timedelta | None = None, trust_hook: TrustHook | None = None,
+                 adapters: AdapterRegistry | None = None, domain_probe: DomainProbe | None = None) -> None:
         self._db = database
+        self._adapters = adapters or default_adapters()
+        self._domain_probe = domain_probe
         self._validity = verification_validity or timedelta(days=DEFAULT_VERIFICATION_VALIDITY_DAYS)
         # Applied when an organization expires on read: its issuers lose trust in the registry.
         self._trust_hook = trust_hook
@@ -254,7 +266,7 @@ class OrganizationService:
                                         "submitted by the applicant", extra={"application.submittedAt": self._now()})
         self._record("ORGANIZATION_APPLIED", organization_id, principal.id,
                      {"organizationId": organization_id, "to": OrganizationStatus.SUBMITTED.value})
-        return self._automated_verification(organization)
+        return self._automated_verification(organization, applicant_email=principal.username)
 
     def request_reverification(self, principal: AuthenticatedPrincipal, organization_id: str) -> dict[str, Any]:
         """An organization administrator asks for an EXPIRED verification to be done again."""
@@ -270,7 +282,8 @@ class OrganizationService:
         self._record("ORGANIZATION_APPLIED", organization_id, principal.id,
                      {"organizationId": organization_id, "to": OrganizationStatus.PENDING_VERIFICATION.value,
                       "reason": "re-verification"})
-        return self._automated_verification(organization, requested_by=principal.id)
+        return self._automated_verification(organization, requested_by=principal.id,
+                                            applicant_email=principal.username)
 
     def verification_records(self, organization_id: str) -> list[dict[str, Any]]:
         """Every automated check and review decision for one organization, oldest first (trust reviewers)."""
@@ -326,20 +339,33 @@ class OrganizationService:
         return record
 
     def _automated_verification(self, organization: dict[str, Any], requested_by: str | None = None,
-                                ) -> dict[str, Any]:
-        """SUBMITTED or EXPIRED -> PENDING_VERIFICATION -> (no automated source yet) PENDING_MANUAL_REVIEW.
+                                applicant_email: str | None = None) -> dict[str, Any]:
+        """SUBMITTED or EXPIRED -> PENDING_VERIFICATION -> PENDING_MANUAL_REVIEW, with the signals recorded.
 
-        STEP 3 plugs in jurisdiction adapters here. A domain, DNS record or e-mail domain is never enough on
-        its own; without an adapter that can decide, the application always waits for a trust reviewer.
+        The country adapter for the stated jurisdiction is asked for a registry signal (authoritative, about the
+        entity only); the domain control check and the applicant's e-mail domain add supporting signals. No
+        signal decides: the application always waits for a trust reviewer, who sees them in the record.
         """
         organization = self._transition(organization, OrganizationStatus.PENDING_VERIFICATION,
                                         requested_by or SYSTEM_ACTOR, "automated verification started")
+        adapter = self._adapters.resolve(organization.get("jurisdiction"))
+        signals = [adapter.registry_signal(organization), domain_signal(self._domain_probe, organization),
+                   email_domain_signal(applicant_email, organization.get("officialDomain"))]
+        registry = next(s for s in signals if s.kind is SignalKind.REGISTRY)
+        outcome = {SignalOutcome.MATCH: VerificationOutcome.ENTITY_MATCHED,
+                   SignalOutcome.NO_MATCH: VerificationOutcome.ENTITY_NOT_MATCHED}.get(
+                       registry.outcome, VerificationOutcome.UNAVAILABLE)
+        detail = {VerificationOutcome.ENTITY_MATCHED: "The official register confirmed the entity; the applicant's "
+                                                      "authority still needs a trust reviewer.",
+                  VerificationOutcome.ENTITY_NOT_MATCHED: "The official register did not find the entity; a trust "
+                                                          "reviewer decides.",
+                  VerificationOutcome.UNAVAILABLE: "No automated registry answer for this jurisdiction; a trust "
+                                                   "reviewer checks the evidence by hand."}[outcome]
         self._verification_record(
-            organization["_id"], method=VerificationMethod.AUTOMATED, outcome=VerificationOutcome.UNAVAILABLE,
-            actor=SYSTEM_ACTOR, detail="No automated verification source is configured for this jurisdiction; "
-                                       "a trust reviewer checks the evidence by hand.")
+            organization["_id"], method=VerificationMethod.AUTOMATED, outcome=outcome, actor=SYSTEM_ACTOR,
+            detail=detail, evidence={"adapter": adapter.code, "signals": [s.as_record() for s in signals]})
         return self._transition(organization, OrganizationStatus.PENDING_MANUAL_REVIEW, SYSTEM_ACTOR,
-                                "no automated verification source")
+                                f"automated step done ({outcome.value.lower()}); manual review required")
 
     def _refresh(self, organization: dict[str, Any]) -> dict[str, Any]:
         """Apply expiry before anything is decided on this organization. Returns the current document."""

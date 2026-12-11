@@ -127,6 +127,10 @@ class VerificationOutcome(StrEnum):
     REJECTED = "REJECTED"
     #: No automated source could decide (none configured for the jurisdiction, or it did not answer).
     UNAVAILABLE = "UNAVAILABLE"
+    #: An official register confirmed the entity (STEP 3). The applicant's authority still needs a reviewer.
+    ENTITY_MATCHED = "ENTITY_MATCHED"
+    #: An official register did not find the entity. A reviewer decides; nothing is rejected automatically.
+    ENTITY_NOT_MATCHED = "ENTITY_NOT_MATCHED"
 
 
 #: How long one verification stays valid unless configured otherwise (IDENTITY_ORGANIZATION_VERIFICATION_VALIDITY_DAYS).

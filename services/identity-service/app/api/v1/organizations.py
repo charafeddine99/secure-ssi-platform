@@ -6,6 +6,7 @@ the server trusts.
 """
 
 import logging
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
@@ -29,6 +30,7 @@ from app.application.services.governance_trust_bridge import GovernanceTrustBrid
 from app.application.services.oid4vci_service import CREDENTIAL_PROFILE_METADATA
 from app.application.services.trust_registry_service import TrustRegistryService
 from app.application.services.organization_service import OrganizationService, SigningCheck
+from app.application.services.organization_verification_adapters import default_adapters
 from app.application.services.step_up_service import StepUpService
 from app.config.environment_policy import is_production_like
 from app.config.organization_verification_settings import organization_verification_validity
@@ -159,18 +161,17 @@ class ReviewItem(ApiModel):
     authority_evidence: str
     official_contact: str
     intended_use: str
-    # Manual checks for this organization type; nothing is queried automatically.
+    # Manual checks for this organization type in its jurisdiction, from the country adapter.
     entity_evidence_sources: list[str] = Field(default_factory=list)
     representative_evidence_sources: list[str] = Field(default_factory=list)
+    jurisdiction_adapter: str = "GENERIC"
 
 
-def _sources(organization_type: str) -> dict[str, tuple[str, ...]]:
-    from app.domain.organization import EVIDENCE_SOURCES, OrganizationType
+_ADAPTERS = default_adapters()
 
-    try:
-        return EVIDENCE_SOURCES[OrganizationType(organization_type)]
-    except ValueError:
-        return EVIDENCE_SOURCES[OrganizationType.OTHER_INSTITUTION]
+
+def _sources(organization_type: str, jurisdiction: str | None) -> Mapping[str, tuple[str, ...]]:
+    return _ADAPTERS.resolve(jurisdiction).evidence_sources(organization_type)
 
 
 def _org(row: dict[str, Any]) -> OrganizationView:
@@ -388,8 +389,10 @@ def organization_queue(reviewer: Reviewer, service: Service,
                        applicant_title=row["application"]["applicantTitle"],
                        authority_evidence=row["application"]["authorityEvidence"],
                        official_contact=row["officialContact"], intended_use=row["application"]["intendedUse"],
-                       entity_evidence_sources=list(_sources(row["organizationType"])["entity"]),
-                       representative_evidence_sources=list(_sources(row["organizationType"])["representative"]))
+                       entity_evidence_sources=list(_sources(row["organizationType"], row.get("jurisdiction"))["entity"]),
+                       representative_evidence_sources=list(
+                           _sources(row["organizationType"], row.get("jurisdiction"))["representative"]),
+                       jurisdiction_adapter=_ADAPTERS.resolve(row.get("jurisdiction")).code)
             for row in service.review_queue(organization_status(state).value)]
 
 
@@ -515,7 +518,7 @@ def governance_registry(
     answer = []
     for organization, capabilities in service.registry_entries():
         review = organization.get("review") or {}
-        sources = _sources(organization["organizationType"])
+        sources = _sources(organization["organizationType"], organization.get("jurisdiction"))
         issuers, verifiers = [], []
         for cap in capabilities:
             details = cap.get("details") or {}
