@@ -156,8 +156,11 @@ export async function listMyOrganizations(): Promise<{ organization: Organizatio
   return body as { organization: Organization; membership: Membership }[];
 }
 
-export const applyForOrganization = (application: OrganizationApplication) =>
-  apiRequest<Organization>(`${BASE}/organizations/applications`, { method: "POST", body: compact(application) });
+export const applyForOrganization = (application: OrganizationApplication, submit = true) =>
+  apiRequest<Organization>(`${BASE}/organizations/applications`, { method: "POST", body: { ...compact(application), submit } });
+/** A DRAFT goes to verification only when the applicant submits it. */
+export const submitApplication = (organizationId: string) =>
+  apiRequest<Organization>(`${BASE}/organizations/applications/${encodeURIComponent(organizationId)}/submit`, { method: "POST" });
 /** An organization administrator asks for an expired verification to be done again. */
 export const requestReverification = (organizationId: string) =>
   apiRequest<Organization>(`${BASE}/organizations/${encodeURIComponent(organizationId)}/reverification`, { method: "POST" });

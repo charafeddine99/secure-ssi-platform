@@ -3,6 +3,7 @@ import { IconBuilding, IconMailForward, IconUserPlus } from "@tabler/icons-react
 import {
   acceptInvitation,
   applyForOrganization,
+  submitApplication,
   inviteMember,
   listCapabilities,
   listInvitations,
@@ -115,13 +116,14 @@ const ApplicationCard: React.FC<{ onSubmitted: () => void }> = ({ onSubmitted })
   const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setForm({ ...form, [key]: e.target.value });
   const toggle = (cap: "ISSUER" | "VERIFIER") => setCaps(caps.includes(cap) ? caps.filter((c) => c !== cap) : [...caps, cap]);
   const ready = form.legalName.trim().length > 1 && form.officialContact.trim().length > 1 && form.applicantTitle.trim().length > 1 && form.authorityEvidence.trim().length > 1 && form.intendedUse.trim().length > 1;
-  const submit = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const send = async (asDraft: boolean) => {
     setBusy(true);
     setMessage(null);
     try {
-      await applyForOrganization({ ...form, requestedCapabilities: caps });
-      setMessage({ tone: "success", text: "Application submitted. A platform reviewer checks that the organization exists and that you may act for it; nothing is active before that." });
+      await applyForOrganization({ ...form, requestedCapabilities: caps }, !asDraft);
+      setMessage({ tone: "success", text: asDraft
+        ? "Saved as a draft. Nothing is checked until you submit it from your organizations list."
+        : "Application submitted. Two platform reviewers check that the organization exists and that you may act for it; nothing is active before that." });
       onSubmitted();
     } catch (cause) {
       setMessage({ tone: "danger", text: describeError(cause) });
@@ -129,6 +131,7 @@ const ApplicationCard: React.FC<{ onSubmitted: () => void }> = ({ onSubmitted })
       setBusy(false);
     }
   };
+  const submit = (event: React.FormEvent) => { event.preventDefault(); void send(false); };
   return (
     <Card title="Apply for an organization" subtitle="For a university, company, public body or other institution. A verified organization still applies separately to issue or verify credentials.">
       <form onSubmit={submit} noValidate aria-label="Organization application">
@@ -149,7 +152,10 @@ const ApplicationCard: React.FC<{ onSubmitted: () => void }> = ({ onSubmitted })
           <Checkbox label="We intend to verify credentials (verifier capability, reviewed separately)" checked={caps.includes("VERIFIER")} onChange={() => toggle("VERIFIER")} />
         </div>
         {message && <Alert tone={message.tone} live="polite" title={message.tone === "success" ? "Submitted" : "Not submitted"} className="mb-3">{message.text}</Alert>}
-        <Button type="submit" loading={busy} disabled={!ready} icon={<IconBuilding aria-hidden="true" />}>Submit application</Button>
+        <div className="d-flex flex-wrap gap-2">
+          <Button type="submit" loading={busy} disabled={!ready} icon={<IconBuilding aria-hidden="true" />}>Submit application</Button>
+          <Button type="button" variant="secondary" disabled={busy || form.legalName.trim().length < 2} onClick={() => void send(true)}>Save as draft</Button>
+        </div>
       </form>
     </Card>
   );
@@ -184,6 +190,11 @@ const OrganizationWorkspace: React.FC<{ organization: Organization; membership: 
     <Card title={organization.legalName} subtitle={`${organization.organizationType} · your roles: ${membership.roles.join(", ")}`} actions={<Badge tone={STATUS_TONE[organization.status]}>{organizationStatusLabel(organization.status)}</Badge>}>
       {active && expires && <p className="text-secondary small mb-3">Verified until {expires}. After that, issuing and verifying stop until trust review verifies the organization again.</p>}
       {!active && <Alert tone="warning" live="polite" title="Read only" className="mb-3">This organization is {organizationStatusLabel(organization.status).toLowerCase()}: you can read it, but nothing can be changed or issued.</Alert>}
+      {organization.status === "DRAFT" && (
+        <div className="mb-3">
+          <Button size="sm" onClick={() => run(() => submitApplication(orgId), onChanged)}>Submit for verification</Button>
+        </div>
+      )}
       {organization.status === "EXPIRED" && isAdmin && (
         <div className="mb-3">
           <Button size="sm" onClick={() => run(() => requestReverification(orgId), onChanged)}>Ask for verification again</Button>
