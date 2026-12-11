@@ -9,7 +9,7 @@ export type ColorMode = "dark" | "light";
 export type PrimaryColor = "indigo" | "blue" | "azure" | "teal" | "purple" | "green" | "orange" | "red";
 export type BasePalette = "slate" | "zinc" | "gray" | "neutral" | "stone";
 export type Radius = "sharp" | "default" | "round";
-export type Backdrop = "video" | "cinematic" | "aurora" | "network" | "grid" | "plain";
+export type Backdrop = "cinematic" | "aurora" | "network" | "grid" | "plain";
 
 export interface Appearance {
   mode: ColorMode;
@@ -24,7 +24,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   primary: "indigo",
   base: "slate",
   radius: "default",
-  backdrop: "video",
+  backdrop: "cinematic",
 };
 
 export const PRIMARY_OPTIONS: PrimaryColor[] = ["indigo", "blue", "azure", "teal", "purple", "green", "orange", "red"];
@@ -35,7 +35,6 @@ export const RADIUS_OPTIONS: Array<{ value: Radius; label: string }> = [
   { value: "round", label: "Round" },
 ];
 export const BACKDROP_OPTIONS: Array<{ value: Backdrop; label: string }> = [
-  { value: "video", label: "Video" },
   { value: "cinematic", label: "Cinematic" },
   { value: "aurora", label: "Aurora" },
   { value: "network", label: "Trust network" },
@@ -43,8 +42,8 @@ export const BACKDROP_OPTIONS: Array<{ value: Backdrop; label: string }> = [
   { value: "plain", label: "Plain" },
 ];
 
-// v4: the looping background video becomes everyone's default once after this redesign.
-const STORAGE_KEY = "ssi_appearance_v4";
+// v3: the live cinematic backdrop becomes everyone's default once after this redesign.
+const STORAGE_KEY = "ssi_appearance_v3";
 
 function isOneOf<T extends string>(value: unknown, options: readonly T[]): value is T {
   return typeof value === "string" && (options as readonly string[]).includes(value);
