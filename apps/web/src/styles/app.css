@@ -359,6 +359,13 @@ html[data-bs-theme="dark"] .ssi-auth-panel {
   border: 1px solid rgba(148, 163, 184, 0.2);
 }
 
+.ssi-backdrop-preview-video {
+  background:
+    radial-gradient(60% 70% at 30% 40%, var(--ssi-accent-glow), transparent 70%),
+    radial-gradient(50% 60% at 80% 70%, rgba(45, 212, 191, 0.3), transparent 70%),
+    linear-gradient(135deg, #070b16 0%, #111c36 100%);
+}
+
 .ssi-backdrop-preview-aurora {
   background:
     radial-gradient(60% 70% at 20% 20%, var(--ssi-accent-glow), transparent 70%),
@@ -1947,3 +1954,76 @@ html[data-bs-theme="dark"] .badge.bg-red-lt {
 .ssi-pass-status-not-yet-valid::before { background: #fbbf24; }
 .ssi-pass-note { font-size: 0.8125rem; color: rgba(255, 255, 255, 0.92); }
 .ssi-pass-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* ---------- Ambient video background (dark mode, v1.mp4) ---------- */
+.ssi-video-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background: linear-gradient(160deg, var(--ssi-navy-950) 0%, var(--ssi-navy-900) 55%, var(--ssi-navy-800) 100%);
+}
+
+.ssi-video-backdrop-media {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+  pointer-events: none;
+}
+
+.ssi-video-backdrop-scrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: rgba(7, 11, 22, 0.78);
+}
+
+html[data-bs-theme="dark"][data-ssi-backdrop="video"] #root > .page,
+html[data-bs-theme="dark"][data-ssi-backdrop="video"] #root > .page-body {
+  position: relative;
+  z-index: 1;
+}
+
+html[data-bs-theme="dark"][data-ssi-backdrop="video"] .ssi-scene {
+  display: none;
+}
+
+html[data-bs-theme="dark"][data-ssi-backdrop="video"] .ssi-band {
+  background: transparent !important;
+  mask-image: none;
+}
+
+html[data-bs-theme="dark"][data-ssi-backdrop="video"] .ssi-band > .ssi-band-art,
+html[data-bs-theme="dark"][data-ssi-backdrop="video"] .ssi-band::before,
+html[data-bs-theme="dark"][data-ssi-backdrop="video"] .ssi-band::after {
+  display: none;
+}
+
+html[data-bs-theme="dark"][data-ssi-backdrop="video"] .ssi-auth-cover {
+  background: linear-gradient(160deg, rgba(7, 11, 22, 0.12), rgba(11, 18, 34, 0.32)) !important;
+}
+
+html[data-bs-theme="dark"][data-ssi-backdrop="video"] .ssi-auth-cover::before {
+  display: none;
+}
+
+html[data-bs-theme="dark"][data-ssi-backdrop="video"] .ssi-auth-panel {
+  background: color-mix(in oklab, var(--ssi-navy-950) 92%, transparent) !important;
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+}
+
+@media (max-width: 991.98px) {
+  html[data-bs-theme="dark"][data-ssi-backdrop="video"] .ssi-auth-panel {
+    background: transparent !important;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  html[data-bs-theme="dark"][data-ssi-backdrop="video"] .ssi-auth-panel::before {
+    display: none;
+  }
+}

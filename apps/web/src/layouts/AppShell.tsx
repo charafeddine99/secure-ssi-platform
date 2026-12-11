@@ -13,6 +13,7 @@ import { useOrganizationWorkspace } from "../context/OrganizationWorkspaceContex
 import type { WorkspaceKind } from "../lib/organizationWorkspace.ts";
 import { areaForPath, useAppearance, useArtArea } from "../theme/appearance.ts";
 import { ModeToggle } from "../theme/ModeToggle.tsx";
+import { VideoToggle } from "../theme/VideoToggle.tsx";
 
 const ICON_PROPS = { size: 20, stroke: 1.75, "aria-hidden": true } as const;
 
@@ -237,6 +238,7 @@ export const AppShell: React.FC = () => {
             <BrandMark inverse={appearance.mode === "dark"} to={items[0]?.to ?? "/"} />
           </div>
           <div className="navbar-nav flex-row align-items-center gap-1 d-lg-none">
+            <VideoToggle className="btn-ghost-secondary" />
             <ModeToggle className="btn-ghost-secondary" />
             <button type="button" className="btn btn-ghost-secondary btn-icon" aria-label="Search pages and actions" onClick={() => setPaletteOpen(true)}>
               <IconSearch size={20} aria-hidden="true" />
@@ -281,6 +283,7 @@ export const AppShell: React.FC = () => {
             </button>
             <div className="ms-auto d-flex align-items-center gap-2">
               <span className="ssi-role-pill"><span className="ssi-pulse" aria-hidden="true" />{roleLabel(user.role, user.roles)} workspace</span>
+              <VideoToggle className="btn-ghost-secondary" />
               <ModeToggle className="btn-ghost-secondary" />
               <button type="button" className="btn btn-ghost-secondary btn-icon" aria-label="Appearance" onClick={() => setPanelOpen(true)}>
                 <IconPalette size={20} aria-hidden="true" />
