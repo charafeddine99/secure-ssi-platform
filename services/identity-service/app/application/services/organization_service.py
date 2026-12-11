@@ -11,6 +11,13 @@ Platform decisions (approving an organization or a capability) need the platform
 ``trust-review:decide``, and the reviewer may not be a member or the applicant of that organization:
 nobody approves their own organization or capability.
 
+Verification lifecycle (STEP 2): an application moves only along ``domain.organization.TRANSITIONS``:
+DRAFT -> SUBMITTED -> PENDING_VERIFICATION -> PENDING_MANUAL_REVIEW -> VERIFIED or REJECTED, then
+VERIFIED <-> SUSPENDED, VERIFIED/SUSPENDED -> EXPIRED when the verification runs out, EXPIRED ->
+PENDING_VERIFICATION when the organization asks to be verified again, and -> REVOKED. Every check and every
+decision is kept in its own Verification Record (``organization_verification_records``). Only VERIFIED
+organizations act; expiry is applied on the next read, before any permission is granted.
+
 Platform staff (administrators, trust reviewers, platform auditors) never belong to an organization: they
 cannot apply for one or accept an organization invitation, so an organization admin is never also platform
 staff and cannot approve its own organization or capabilities from the platform side (P-02).
@@ -18,6 +25,7 @@ staff and cannot approve its own organization or capabilities from the platform 
 
 from __future__ import annotations
 
+import logging
 import re
 import secrets
 from collections.abc import Callable
@@ -32,7 +40,14 @@ from app.domain.auth import AuthenticatedPrincipal
 from app.domain.permissions import PLATFORM_ROLES
 from app.domain.organization import (
     CAPABILITY_FOR_PERMISSION,
+    DEFAULT_VERIFICATION_VALIDITY_DAYS,
     MINIMUM_EVIDENCE_LENGTH,
+    REVIEWED_STATUSES,
+    VerificationMethod,
+    VerificationOutcome,
+    can_transition,
+    organization_status,
+    stored_values,
     CapabilityStatus,
     CapabilityType,
     InvitationInvalidError,
@@ -55,6 +70,10 @@ VERIFICATION_SESSIONS = "verification_sessions"
 MAX_LINKED_SESSIONS = 1000
 MAX_ISSUER_WINDOWS = 50
 INVITATIONS = "organization_invitations"
+VERIFICATION_RECORDS = "organization_verification_records"
+#: Who moved an organization when no person did (the automated step, expiry).
+SYSTEM_ACTOR = "system"
+_LOGGER = logging.getLogger(__name__)
 INVITATION_LIFETIME = timedelta(hours=72)
 _CLIENT_ID = re.compile(r"^[A-Za-z0-9._:/-]{3,200}$")
 _DID = re.compile(r"^did:[a-z0-9]+:[A-Za-z0-9._:%-]{1,2000}$")
@@ -70,6 +89,8 @@ _INDEXES = {
                   IndexModel([("organizationId", ASCENDING)], name="ix_invitation_org")],
     CAPABILITIES: [IndexModel([("organizationId", ASCENDING)], name="ix_capability_org")],
     ORGANIZATIONS: [IndexModel([("status", ASCENDING)], name="ix_organization_status")],
+    VERIFICATION_RECORDS: [IndexModel([("organizationId", ASCENDING), ("createdAt", ASCENDING)],
+                                      name="ix_verification_record_org")],
 }
 _indexes_ready = False
 
@@ -121,8 +142,12 @@ def validate_redirect_uris(values: list[str], *, production: bool) -> list[str]:
 class OrganizationService:
     def __init__(self, database: Any, *, clock: Callable[[], datetime], record: Recorder,
                  production: bool = False, signing_check: SigningCheck | None = None,
-                 supported_credential_types: frozenset[str] | None = None) -> None:
+                 supported_credential_types: frozenset[str] | None = None,
+                 verification_validity: timedelta | None = None, trust_hook: TrustHook | None = None) -> None:
         self._db = database
+        self._validity = verification_validity or timedelta(days=DEFAULT_VERIFICATION_VALIDITY_DAYS)
+        # Applied when an organization expires on read: its issuers lose trust in the registry.
+        self._trust_hook = trust_hook
         self._signing_check = signing_check
         self._supported_types = supported_credential_types
         self._clock = clock
@@ -138,8 +163,12 @@ class OrganizationService:
     def apply(self, principal: AuthenticatedPrincipal, *, legal_name: str, organization_type: str,
               jurisdiction: str, registration_reference: str | None, official_domain: str | None,
               website: str | None, official_contact: str, applicant_title: str, authority_evidence: str,
-              requested_capabilities: list[str], intended_use: str) -> dict[str, Any]:
-        """Any signed-in person may apply on behalf of an organization; nothing is active until reviewed."""
+              requested_capabilities: list[str], intended_use: str, submit: bool = True) -> dict[str, Any]:
+        """Any signed-in person may apply on behalf of an organization; nothing is active until verified.
+
+        The application starts as a DRAFT the applicant can still change; ``submit=True`` (the default) sends
+        it at once, which runs the automated step and, without an automated source, queues it for review.
+        """
         _not_platform_staff(principal)
         now = self._now()
         organization = {
@@ -153,17 +182,18 @@ class OrganizationService:
             "officialDomain": (official_domain or "").strip().casefold() or None,
             "website": (website or "").strip() or None,
             "officialContact": official_contact.strip(),
-            "status": OrganizationStatus.SUBMITTED.value,
+            "status": OrganizationStatus.DRAFT.value,
             "application": {
                 "applicantUserId": principal.id,
                 "applicantTitle": applicant_title.strip(),
                 "authorityEvidence": authority_evidence.strip(),
                 "requestedCapabilities": sorted({CapabilityType(c).value for c in requested_capabilities}),
                 "intendedUse": intended_use.strip(),
-                "submittedAt": now,
+                "submittedAt": None,
             },
             "review": None,
-            "history": [{"status": OrganizationStatus.SUBMITTED.value, "by": principal.id, "at": now}],
+            "verification": None,
+            "history": [{"status": OrganizationStatus.DRAFT.value, "by": principal.id, "at": now}],
             "createdAt": now,
             "updatedAt": now,
         }
@@ -173,8 +203,169 @@ class OrganizationService:
             "userId": principal.id, "roles": [OrgRole.ORG_ADMIN.value],
             "status": MembershipStatus.PENDING.value, "invitedBy": None, "createdAt": now, "acceptedAt": None,
         })
-        self._record("ORGANIZATION_APPLIED", organization["_id"], principal.id, {"organizationId": organization["_id"]})
+        self._record("ORGANIZATION_APPLIED", organization["_id"], principal.id,
+                     {"organizationId": organization["_id"], "to": OrganizationStatus.DRAFT.value})
+        if submit:
+            return self.submit(principal, organization["_id"])
         return organization
+
+    _DRAFT_FIELDS = {
+        "legal_name": "legalName", "jurisdiction": "jurisdiction", "registration_reference": "registrationReference",
+        "official_domain": "officialDomain", "website": "website", "official_contact": "officialContact",
+        "applicant_title": "application.applicantTitle", "authority_evidence": "application.authorityEvidence",
+        "intended_use": "application.intendedUse",
+    }
+
+    def update_draft(self, principal: AuthenticatedPrincipal, organization_id: str, **fields: Any) -> dict[str, Any]:
+        """Only the applicant changes the application, and only while it is a DRAFT."""
+        organization = self._own_application(principal, organization_id)
+        if organization_status(organization["status"]) is not OrganizationStatus.DRAFT:
+            raise OrganizationStateError("Only a draft application can be changed.")
+        changes: dict[str, Any] = {}
+        for name, value in fields.items():
+            if value is None and name not in {"registration_reference", "official_domain", "website"}:
+                continue
+            if name == "organization_type":
+                changes["organizationType"] = OrganizationType(value).value
+            elif name == "requested_capabilities":
+                changes["application.requestedCapabilities"] = sorted({CapabilityType(c).value for c in value})
+            elif name in self._DRAFT_FIELDS:
+                text = (value or "").strip()
+                if name == "official_domain":
+                    text = text.casefold()
+                changes[self._DRAFT_FIELDS[name]] = text or None
+            else:
+                raise OrganizationStateError(f"{name} cannot be changed here.")
+        if not changes:
+            return organization
+        changes["updatedAt"] = self._now()
+        result = self._db[ORGANIZATIONS].update_one(
+            {"_id": organization_id, "status": OrganizationStatus.DRAFT.value}, {"$set": changes})
+        if result.matched_count != 1:
+            raise OrganizationStateError("The application changed meanwhile. Reload and try again.")
+        return self._db[ORGANIZATIONS].find_one({"_id": organization_id})
+
+    def submit(self, principal: AuthenticatedPrincipal, organization_id: str) -> dict[str, Any]:
+        """DRAFT -> SUBMITTED, then the automated step; without an automated source it waits for review."""
+        organization = self._own_application(principal, organization_id)
+        if organization_status(organization["status"]) is not OrganizationStatus.DRAFT:
+            raise OrganizationStateError("Only a draft application can be submitted.")
+        organization = self._transition(organization, OrganizationStatus.SUBMITTED, principal.id,
+                                        "submitted by the applicant", extra={"application.submittedAt": self._now()})
+        self._record("ORGANIZATION_APPLIED", organization_id, principal.id,
+                     {"organizationId": organization_id, "to": OrganizationStatus.SUBMITTED.value})
+        return self._automated_verification(organization)
+
+    def request_reverification(self, principal: AuthenticatedPrincipal, organization_id: str) -> dict[str, Any]:
+        """An organization administrator asks for an EXPIRED verification to be done again."""
+        organization = self._db[ORGANIZATIONS].find_one({"_id": organization_id})
+        membership = self._db[MEMBERSHIPS].find_one({"organizationId": organization_id, "userId": principal.id})
+        if organization is None or membership is None or membership["status"] != MembershipStatus.ACTIVE.value:
+            raise OrganizationNotFoundError("Organization not found.")
+        if OrgPermission.ORGANIZATION_MANAGE not in permissions_for(membership["roles"]):
+            raise OrganizationForbiddenError("Your role in this organization does not allow this.")
+        organization = self._refresh(organization)
+        if organization_status(organization["status"]) is not OrganizationStatus.EXPIRED:
+            raise OrganizationStateError("Only an expired verification can be requested again.")
+        self._record("ORGANIZATION_APPLIED", organization_id, principal.id,
+                     {"organizationId": organization_id, "to": OrganizationStatus.PENDING_VERIFICATION.value,
+                      "reason": "re-verification"})
+        return self._automated_verification(organization, requested_by=principal.id)
+
+    def verification_records(self, organization_id: str) -> list[dict[str, Any]]:
+        """Every automated check and review decision for one organization, oldest first (trust reviewers)."""
+        if self._db[ORGANIZATIONS].find_one({"_id": organization_id}) is None:
+            raise OrganizationNotFoundError("Organization not found.")
+        return list(self._db[VERIFICATION_RECORDS].find({"organizationId": organization_id}).sort("createdAt", 1))
+
+    def expire_due(self) -> list[str]:
+        """Expire every verification that ran out (for a scheduled job; reads also expire on their own)."""
+        due = self._db[ORGANIZATIONS].find({
+            "status": {"$in": stored_values(OrganizationStatus.VERIFIED, OrganizationStatus.SUSPENDED)},
+            "verification.validUntil": {"$lte": self._now()}})
+        return [row["_id"] for row in due
+                if organization_status(self._refresh(row)["status"]) is OrganizationStatus.EXPIRED]
+
+    # ---------------------------------------------------------------- lifecycle internals
+    def _own_application(self, principal: AuthenticatedPrincipal, organization_id: str) -> dict[str, Any]:
+        organization = self._db[ORGANIZATIONS].find_one({"_id": organization_id})
+        if organization is None or organization.get("application", {}).get("applicantUserId") != principal.id:
+            raise OrganizationNotFoundError("Organization not found.")
+        return organization
+
+    def _transition(self, organization: dict[str, Any], target: OrganizationStatus, actor: str, reason: str,
+                    extra: dict[str, Any] | None = None) -> dict[str, Any]:
+        """The only place an organization's status changes: allowed moves only, and only from the status read."""
+        current = organization_status(organization["status"])
+        if not can_transition(current, target):
+            raise OrganizationStateError(
+                f"An organization cannot go from {current.value.lower()} to {target.value.lower()}.")
+        now = self._now()
+        entry = {"status": target.value, "by": actor, "at": now, "from": current.value, "reason": reason}
+        # The status match makes this safe without $push: a concurrent change fails the match instead.
+        changes = {"status": target.value, "updatedAt": now, **(extra or {}),
+                   "history": [*organization.get("history", []), entry]}
+        result = self._db[ORGANIZATIONS].update_one(
+            {"_id": organization["_id"], "status": organization["status"]}, {"$set": changes})
+        if result.matched_count != 1:
+            raise OrganizationStateError("The organization changed meanwhile. Reload and try again.")
+        updated = self._db[ORGANIZATIONS].find_one({"_id": organization["_id"]})
+        assert updated is not None
+        return updated
+
+    def _verification_record(self, organization_id: str, *, method: VerificationMethod,
+                             outcome: VerificationOutcome, actor: str, detail: str,
+                             valid_until: datetime | None = None, evidence: dict[str, Any] | None = None,
+                             ) -> dict[str, Any]:
+        now = self._now()
+        record = {"_id": "ver_" + secrets.token_urlsafe(12), "organizationId": organization_id,
+                  "method": method.value, "outcome": outcome.value, "actor": actor, "detail": detail,
+                  "evidence": evidence or {}, "validFrom": now if outcome is VerificationOutcome.VERIFIED else None,
+                  "validUntil": valid_until, "createdAt": now}
+        self._db[VERIFICATION_RECORDS].insert_one(record)
+        return record
+
+    def _automated_verification(self, organization: dict[str, Any], requested_by: str | None = None,
+                                ) -> dict[str, Any]:
+        """SUBMITTED or EXPIRED -> PENDING_VERIFICATION -> (no automated source yet) PENDING_MANUAL_REVIEW.
+
+        STEP 3 plugs in jurisdiction adapters here. A domain, DNS record or e-mail domain is never enough on
+        its own; without an adapter that can decide, the application always waits for a trust reviewer.
+        """
+        organization = self._transition(organization, OrganizationStatus.PENDING_VERIFICATION,
+                                        requested_by or SYSTEM_ACTOR, "automated verification started")
+        self._verification_record(
+            organization["_id"], method=VerificationMethod.AUTOMATED, outcome=VerificationOutcome.UNAVAILABLE,
+            actor=SYSTEM_ACTOR, detail="No automated verification source is configured for this jurisdiction; "
+                                       "a trust reviewer checks the evidence by hand.")
+        return self._transition(organization, OrganizationStatus.PENDING_MANUAL_REVIEW, SYSTEM_ACTOR,
+                                "no automated verification source")
+
+    def _refresh(self, organization: dict[str, Any]) -> dict[str, Any]:
+        """Apply expiry before anything is decided on this organization. Returns the current document."""
+        status = organization_status(organization["status"])
+        valid_until = (organization.get("verification") or {}).get("validUntil")
+        if status not in {OrganizationStatus.VERIFIED, OrganizationStatus.SUSPENDED} or valid_until is None:
+            return organization
+        if _aware(valid_until) > self._now():
+            return organization
+        if self._trust_hook is not None:
+            after = {**organization, "status": OrganizationStatus.EXPIRED.value}
+            for capability in self._db[CAPABILITIES].find({"organizationId": organization["_id"], "type": "ISSUER",
+                                                           "status": {"$in": ["ACTIVE", "SUSPENDED"]}}):
+                try:
+                    self._trust_hook(capability, after, SYSTEM_ACTOR)
+                except Exception as error:  # noqa: BLE001 - the registry record also expires on its own
+                    _LOGGER.warning("Trust registry not updated on expiry (%s)", type(error).__name__)
+        try:
+            expired = self._transition(organization, OrganizationStatus.EXPIRED, SYSTEM_ACTOR, "verification expired")
+        except OrganizationStateError:  # someone else changed it first; use what is stored now
+            current = self._db[ORGANIZATIONS].find_one({"_id": organization["_id"]})
+            return current if current is not None else organization
+        self._record("ORGANIZATION_DECIDED", organization["_id"], SYSTEM_ACTOR,
+                     {"organizationId": organization["_id"], "decision": "EXPIRE", "from": status.value,
+                      "to": OrganizationStatus.EXPIRED.value})
+        return expired
 
     def my_organizations(self, principal: AuthenticatedPrincipal) -> list[dict[str, Any]]:
         out = []
@@ -183,7 +374,7 @@ class OrganizationService:
                 continue
             organization = self._db[ORGANIZATIONS].find_one({"_id": membership["organizationId"]})
             if organization is not None:
-                out.append({"organization": organization, "membership": membership})
+                out.append({"organization": self._refresh(organization), "membership": membership})
         return out
 
     # ---------------------------------------------------------------- access checks
@@ -195,11 +386,14 @@ class OrganizationService:
             raise OrganizationNotFoundError("Organization not found.")
         if permission not in permissions_for(membership["roles"]):
             raise OrganizationForbiddenError("Your role in this organization does not allow this.")
+        organization = self._refresh(organization)
+        status = organization_status(organization["status"])
         read_only = permission in {OrgPermission.ORGANIZATION_READ, OrgPermission.AUDIT_READ}
-        if organization["status"] != OrganizationStatus.ACTIVE.value and not (
-            read_only and organization["status"] == OrganizationStatus.SUSPENDED.value
+        # Only a VERIFIED organization acts. Suspended and expired ones can still be read by their members.
+        if status is not OrganizationStatus.VERIFIED and not (
+            read_only and status in {OrganizationStatus.SUSPENDED, OrganizationStatus.EXPIRED}
         ):
-            raise OrganizationStateError(f"The organization is {organization['status'].lower()}.")
+            raise OrganizationStateError(f"The organization is {status.value.lower().replace('_', ' ')}.")
         capability_type = CAPABILITY_FOR_PERMISSION.get(permission)
         if capability_type is not None and self._db[CAPABILITIES].find_one({
             "organizationId": organization_id, "type": capability_type.value, "status": CapabilityStatus.ACTIVE.value,
@@ -255,7 +449,7 @@ class OrganizationService:
         organization = self._db[ORGANIZATIONS].find_one({"_id": organization_id})
         # The applicant can follow their own pending application.
         if organization is not None and membership is not None and membership["status"] == MembershipStatus.PENDING.value:
-            return organization
+            return self._refresh(organization)
         return self.access(principal, organization_id, OrgPermission.ORGANIZATION_READ)[0]
 
     # ---------------------------------------------------------------- members
@@ -387,7 +581,9 @@ class OrganizationService:
             # The same answer for unknown, used, revoked, expired and someone else's invitation.
             raise InvitationInvalidError("This invitation is not valid for your account.")
         organization = self._db[ORGANIZATIONS].find_one({"_id": invitation["organizationId"]})
-        if organization is None or organization["status"] != OrganizationStatus.ACTIVE.value:
+        if organization is None or organization_status(self._refresh(organization)["status"]) is not (
+            OrganizationStatus.VERIFIED
+        ):
             raise InvitationInvalidError("This invitation is not valid for your account.")
         # TASK 19: an invitation is only as good as its inviter today. Removed, or no longer allowed to invite:
         # the invitation stops working, even if it was not revoked by hand.
@@ -457,7 +653,7 @@ class OrganizationService:
     def verifier_profile(self, owner_id: str | None) -> dict[str, Any]:
         """What a holder is told about the verifier behind a presentation request (QR relay defence).
 
-        REGISTERED only for an ACTIVE organization with an ACTIVE verifier capability in the trust registry.
+        REGISTERED only for a VERIFIED organization with an ACTIVE verifier capability in the trust registry.
         A request owned by a personal account (legacy scope) is NOT_REGISTERED; a suspended or revoked
         organization or capability is NOT_ACTIVE. Only public registry facts are returned.
         """
@@ -465,10 +661,11 @@ class OrganizationService:
                         if isinstance(owner_id, str) and owner_id.startswith("org_") else None)
         if organization is None:
             return {"status": "NOT_REGISTERED", "name": None, "officialDomain": None, "organizationId": None}
+        organization = self._refresh(organization)
         capability = self._db[CAPABILITIES].find_one(
             {"organizationId": organization["_id"], "type": CapabilityType.VERIFIER.value,
              "status": CapabilityStatus.ACTIVE.value})
-        active = organization.get("status") == OrganizationStatus.ACTIVE.value and capability is not None
+        active = organization_status(organization["status"]) is OrganizationStatus.VERIFIED and capability is not None
         domain = organization.get("officialDomain")
         if not domain and organization.get("website"):
             domain = (urlsplit(organization["website"]).hostname or "").casefold() or None
@@ -477,15 +674,21 @@ class OrganizationService:
 
     # ---------------------------------------------------------------- platform review
     def review_queue(self, status: str) -> list[dict[str, Any]]:
-        return list(self._db[ORGANIZATIONS].find({"status": OrganizationStatus(status).value}).sort("createdAt", 1).limit(200))
+        wanted = OrganizationStatus(status)
+        values = stored_values(wanted)
+        if wanted is OrganizationStatus.PENDING_MANUAL_REVIEW:
+            # Submitted before the lifecycle existed (or stopped between the two automated moves): still to review.
+            values.append(OrganizationStatus.SUBMITTED.value)
+        rows = list(self._db[ORGANIZATIONS].find({"status": {"$in": values}}).sort("createdAt", 1).limit(200))
+        return [self._refresh(row) for row in rows]
 
     def capability_queue(self, status: str) -> list[dict[str, Any]]:
         return list(self._db[CAPABILITIES].find({"status": CapabilityStatus(status).value}).sort("createdAt", 1).limit(200))
 
     def registry_entries(self) -> list[tuple[dict[str, Any], list[dict[str, Any]]]]:
         """Organizations that passed trust review (also suspended or revoked ones) with their capabilities."""
-        organizations = list(self._db[ORGANIZATIONS].find(
-            {"status": {"$in": ["ACTIVE", "SUSPENDED", "REVOKED"]}}).sort("createdAt", 1).limit(500))
+        organizations = [self._refresh(row) for row in self._db[ORGANIZATIONS].find(
+            {"status": {"$in": stored_values(*REVIEWED_STATUSES)}}).sort("createdAt", 1).limit(500)]
         return [(organization, list(self._db[CAPABILITIES].find({"organizationId": organization["_id"]})))
                 for organization in organizations]
 
@@ -493,18 +696,33 @@ class OrganizationService:
                             entity_verified: bool, entity_evidence: str, representative_verified: bool,
                             representative_evidence: str, note: str,
                             trust_hook: TrustHook | None = None) -> dict[str, Any]:
-        """Two separate checks: does the organization exist, and may the applicant act for it."""
+        """Two separate checks: does the organization exist, and may the applicant act for it.
+
+        APPROVE and REJECT end a manual review (PENDING_MANUAL_REVIEW); each writes a Verification Record.
+        APPROVE starts a verification valid for the configured period. SUSPEND, REINSTATE and REVOKE act on
+        a verified organization; REVOKE also ends an expired one.
+        """
         organization = self._db[ORGANIZATIONS].find_one({"_id": organization_id})
         if organization is None:
             raise OrganizationNotFoundError("Organization not found.")
         self._not_involved(reviewer, organization_id, organization)
+        organization = self._refresh(organization)
+        _S = OrganizationStatus
         allowed = {
-            "APPROVE": ({"SUBMITTED"}, "ACTIVE"), "REJECT": ({"SUBMITTED"}, "REJECTED"),
-            "SUSPEND": ({"ACTIVE"}, "SUSPENDED"), "REINSTATE": ({"SUSPENDED"}, "ACTIVE"),
-            "REVOKE": ({"ACTIVE", "SUSPENDED"}, "REVOKED"),
+            "APPROVE": ({_S.PENDING_MANUAL_REVIEW}, _S.VERIFIED), "REJECT": ({_S.PENDING_MANUAL_REVIEW}, _S.REJECTED),
+            "SUSPEND": ({_S.VERIFIED}, _S.SUSPENDED), "REINSTATE": ({_S.SUSPENDED}, _S.VERIFIED),
+            "REVOKE": ({_S.VERIFIED, _S.SUSPENDED, _S.EXPIRED}, _S.REVOKED),
         }
-        if decision not in allowed or organization["status"] not in allowed[decision][0]:
-            raise OrganizationStateError(f"Cannot {decision.lower()} an organization that is {organization['status'].lower()}.")
+        if decision not in allowed:
+            raise OrganizationStateError(f"Unknown decision {decision}.")
+        current = organization_status(organization["status"])
+        if decision in {"APPROVE", "REJECT"} and current is _S.SUBMITTED:
+            # Submitted before the lifecycle existed: run the automated step it never had, then decide.
+            organization = self._automated_verification(organization)
+            current = organization_status(organization["status"])
+        if current not in allowed[decision][0]:
+            raise OrganizationStateError(
+                f"Cannot {decision.lower()} an organization that is {current.value.lower().replace('_', ' ')}.")
         if decision == "APPROVE" and not (entity_verified and representative_verified):
             raise OrganizationStateError("Approval needs both the organization and the applicant's authority verified.")
         if decision == "APPROVE" and min(len(entity_evidence.strip()), len(representative_evidence.strip())) < (
@@ -517,20 +735,29 @@ class OrganizationService:
                   "representativeVerified": representative_verified,
                   "representativeEvidence": representative_evidence.strip(), "note": note.strip(),
                   "reviewerId": reviewer.id, "decidedAt": now}
+        extra: dict[str, Any] = {"review": review}
+        if decision in {"APPROVE", "REJECT"}:
+            valid_until = now + self._validity if decision == "APPROVE" else None
+            record = self._verification_record(
+                organization_id, method=VerificationMethod.MANUAL_REVIEW,
+                outcome=VerificationOutcome.VERIFIED if decision == "APPROVE" else VerificationOutcome.REJECTED,
+                actor=reviewer.id, detail=note.strip(), valid_until=valid_until,
+                evidence={"entityVerified": entity_verified, "entityEvidence": entity_evidence.strip(),
+                          "representativeVerified": representative_verified,
+                          "representativeEvidence": representative_evidence.strip()})
+            if decision == "APPROVE":
+                extra["verification"] = {"recordId": record["_id"], "method": VerificationMethod.MANUAL_REVIEW.value,
+                                         "verifiedAt": now, "validUntil": valid_until}
         # Only capabilities that held trust follow the organization; a rejection changes no trust.
         issuers = (list(self._db[CAPABILITIES].find({"organizationId": organization_id, "type": "ISSUER",
                                                      "status": {"$in": ["ACTIVE", "SUSPENDED"]}}))
                    if trust_hook is not None and decision != "REJECT" else [])
-        after = {**organization, "status": new_status}
-        if new_status in _TRUST_REMOVING:  # remove trust first: a failure here stores nothing
+        after = {**organization, **extra, "status": new_status.value}
+        if new_status.value in _TRUST_REMOVING:  # remove trust first: a failure here stores nothing
             for capability in issuers:
                 trust_hook(capability, after, reviewer.id)
-        result = self._db[ORGANIZATIONS].update_one(
-            {"_id": organization_id, "status": organization["status"]},
-            {"$set": {"status": new_status, "review": review, "updatedAt": now,
-                      "history": [*organization.get("history", []), {"status": new_status, "by": reviewer.id, "at": now}]}})
-        if result.matched_count != 1:
-            raise OrganizationStateError("The organization changed meanwhile. Reload and try again.")
+        stored = self._transition(organization, new_status, reviewer.id, f"trust review: {decision.lower()}",
+                                  extra=extra)
         if decision == "APPROVE":
             applicant = organization["application"]["applicantUserId"]
             self._db[MEMBERSHIPS].update_one(
@@ -542,12 +769,13 @@ class OrganizationService:
                 {"organizationId": organization_id, "status": MembershipStatus.PENDING.value,
                  "migrationBatch": {"$exists": True}},
                 {"$set": {"status": MembershipStatus.ACTIVE.value, "acceptedAt": now}})
-        if new_status not in _TRUST_REMOVING:  # grant trust only once the decision is stored
+        if new_status.value not in _TRUST_REMOVING:  # grant trust only once the decision is stored
             for capability in issuers:
                 trust_hook(capability, after, reviewer.id)
         self._record("ORGANIZATION_DECIDED", organization_id, reviewer.id,
-                     {"organizationId": organization_id, "decision": decision})
-        return {**organization, "status": new_status, "review": review}
+                     {"organizationId": organization_id, "decision": decision, "from": current.value,
+                      "to": new_status.value})
+        return stored
 
     def decide_capability(self, reviewer: AuthenticatedPrincipal, capability_id: str, decision: str,
                           note: str, trust_hook: TrustHook | None = None) -> dict[str, Any]:
@@ -561,8 +789,12 @@ class OrganizationService:
                    "REVOKE": ({"ACTIVE", "SUSPENDED"}, "REVOKED")}
         if decision not in allowed or capability["status"] not in allowed[decision][0]:
             raise OrganizationStateError(f"Cannot {decision.lower()} a capability that is {capability['status'].lower()}.")
-        if decision in {"APPROVE", "REINSTATE"} and (organization is None or organization["status"] != "ACTIVE"):
-            raise OrganizationStateError("Only an active organization can hold an active capability.")
+        if organization is not None:
+            organization = self._refresh(organization)
+        if decision in {"APPROVE", "REINSTATE"} and (
+            organization is None or organization_status(organization["status"]) is not OrganizationStatus.VERIFIED
+        ):
+            raise OrganizationStateError("Only a verified organization can hold an active capability.")
         if decision in {"APPROVE", "REINSTATE"}:
             self._require_unique_identity(capability)
         new_status = allowed[decision][1]
@@ -614,8 +846,8 @@ class OrganizationService:
             profiles = (bool(types), "Every requested type is a published credential profile.")
         checks = [
             {"check": "LEGAL_APPROVAL", "kind": "LEGAL",
-             "passed": organization.get("status") == OrganizationStatus.ACTIVE.value
-             and capability.get("status") == CapabilityStatus.ACTIVE.value,
+             "passed": bool(organization) and organization_status(organization.get("status"))
+             is OrganizationStatus.VERIFIED and capability.get("status") == CapabilityStatus.ACTIVE.value,
              "detail": "Organization and issuer capability approved by trust review."},
             {"check": "DID_WEB_IDENTIFIER", "kind": "TECHNICAL", "passed": has_did,
              "detail": "did:web identifier recorded." if has_did else "No did:web identifier recorded."},

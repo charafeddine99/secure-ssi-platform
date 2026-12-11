@@ -98,7 +98,7 @@ def world():
 
 def test_application_waits_for_review_and_gives_no_power_meanwhile(world: World) -> None:
     created = world.as_(ALICE).post("/api/v1/organizations/applications", json=APPLICATION)
-    assert created.status_code == 201 and created.json()["status"] == "SUBMITTED"
+    assert created.status_code == 201 and created.json()["status"] == "PENDING_MANUAL_REVIEW"  # STEP 2: no automated source, so a reviewer decides
     org = created.json()["organizationId"]
     mine = world.as_(ALICE).get("/api/v1/organizations/mine").json()
     assert mine[0]["membership"]["status"] == "PENDING" and mine[0]["membership"]["roles"] == ["ORG_ADMIN"]
@@ -112,7 +112,7 @@ def test_approval_needs_both_entity_and_representative_checks(world: World) -> N
     half = world.as_(REVIEWER).post(f"/api/v1/trust-review/organizations/{org}/decision",
                                     json={**APPROVE, "representativeVerified": False})
     assert half.status_code == 409 and half.json()["error"]["code"] == "ORGANIZATION_STATE_CONFLICT"
-    assert world.as_(REVIEWER).post(f"/api/v1/trust-review/organizations/{org}/decision", json=APPROVE).json()["status"] == "ACTIVE"
+    assert world.as_(REVIEWER).post(f"/api/v1/trust-review/organizations/{org}/decision", json=APPROVE).json()["status"] == "VERIFIED"
     assert world.as_(ALICE).get("/api/v1/organizations/mine").json()[0]["membership"]["status"] == "ACTIVE"
     assert ("ORGANIZATION_DECIDED", org) in world.events
 

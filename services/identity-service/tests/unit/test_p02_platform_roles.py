@@ -113,7 +113,7 @@ def test_trust_reviewer_reviews_but_cannot_administer(world: World) -> None:
     decided = world.as_(reviewer).post(f"/api/v1/trust-review/organizations/{org}/decision", json={
         "decision": "APPROVE", "entityVerified": True, "entityEvidence": "Official list",
         "representativeVerified": True, "representativeEvidence": "Signed letter of authority", "note": "ok"})
-    assert decided.status_code == 200 and decided.json()["status"] == "ACTIVE"
+    assert decided.status_code == 200 and decided.json()["status"] == "VERIFIED"
     assert ("ORGANIZATION_DECIDED", org) in world.events  # critical approvals are audited
     assert world.as_(reviewer).get("/api/v1/admin/users").status_code == 403
     assert world.as_(reviewer).post("/api/v1/admin/invitations", json={"email": "x@platform.example"}).status_code == 403

@@ -38,8 +38,8 @@ def test_approval_needs_real_evidence_for_each_check(world: World, field: str) -
     thin = world.as_(REVIEWER).post(f"/api/v1/trust-review/organizations/{org}/decision",
                                     json={**APPROVE, field: "x" * (MINIMUM_EVIDENCE_LENGTH - 1)})
     assert thin.status_code == 409 and thin.json()["error"]["code"] == "ORGANIZATION_STATE_CONFLICT"
-    assert world.as_(ALICE).get("/api/v1/organizations/mine").json()[0]["organization"]["status"] == "SUBMITTED"
-    assert world.as_(REVIEWER).post(f"/api/v1/trust-review/organizations/{org}/decision", json=APPROVE).json()["status"] == "ACTIVE"
+    assert world.as_(ALICE).get("/api/v1/organizations/mine").json()[0]["organization"]["status"] == "PENDING_MANUAL_REVIEW"
+    assert world.as_(REVIEWER).post(f"/api/v1/trust-review/organizations/{org}/decision", json=APPROVE).json()["status"] == "VERIFIED"
 
 
 def test_rejection_does_not_need_evidence(world: World) -> None:

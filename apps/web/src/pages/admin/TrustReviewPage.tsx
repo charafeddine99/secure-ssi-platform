@@ -17,7 +17,7 @@ import { describeError } from "../../lib/http.ts";
  * applied for the organization, so nobody approves their own organization or capability.
  */
 export const TrustReviewPage: React.FC = () => {
-  const organizations = useAsync(() => reviewQueue("SUBMITTED"), []);
+  const organizations = useAsync(() => reviewQueue("PENDING_MANUAL_REVIEW"), []);
   const capabilities = useAsync(() => capabilityQueue("PENDING"), []);
   React.useEffect(() => { document.title = "Trust review · Secure SSI Platform"; }, []);
   return (

@@ -109,7 +109,7 @@ def test_the_governance_view_lists_verified_organizations_without_evidence_text(
     view = world.as_(AUDITOR).get("/api/v1/trust-registry/organizations")
     assert view.status_code == 200, view.text
     entry = next(item for item in view.json() if item["organizationId"] == org)
-    assert entry["status"] == "ACTIVE" and entry["evidence"]["entityVerified"] is True
+    assert entry["status"] == "VERIFIED" and entry["evidence"]["entityVerified"] is True
     assert entry["evidence"]["entitySources"] and entry["issuers"][0]["registryStatus"] == "active"
     assert [h["status"] for h in entry["issuers"][0]["history"]] == ["PENDING", "ACTIVE"]
     assert APPROVE["entityEvidence"] not in view.text and "by" not in entry["history"][0]

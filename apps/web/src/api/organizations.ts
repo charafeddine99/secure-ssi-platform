@@ -21,10 +21,21 @@ export interface Organization {
   registrationReference: string | null;
   officialDomain: string | null;
   website: string | null;
-  status: "SUBMITTED" | "ACTIVE" | "REJECTED" | "SUSPENDED" | "REVOKED";
+  status: OrganizationStatus;
   requestedCapabilities: string[];
   createdAt: string;
+  /** When trust review last verified the organization, and when that verification runs out. */
+  verifiedAt?: string | null;
+  verificationExpiresAt?: string | null;
 }
+
+/** The server's verification lifecycle; only a VERIFIED organization issues or verifies. */
+export type OrganizationStatus =
+  | "DRAFT" | "SUBMITTED" | "PENDING_VERIFICATION" | "PENDING_MANUAL_REVIEW" | "VERIFIED"
+  | "REJECTED" | "SUSPENDED" | "EXPIRED" | "REVOKED";
+
+export const organizationStatusLabel = (status: OrganizationStatus): string =>
+  status.charAt(0) + status.slice(1).toLowerCase().replace(/_/g, " ");
 
 export interface Membership {
   membershipId: string;
@@ -105,6 +116,9 @@ export async function listMyOrganizations(): Promise<{ organization: Organizatio
 
 export const applyForOrganization = (application: OrganizationApplication) =>
   apiRequest<Organization>(`${BASE}/organizations/applications`, { method: "POST", body: compact(application) });
+/** An organization administrator asks for an expired verification to be done again. */
+export const requestReverification = (organizationId: string) =>
+  apiRequest<Organization>(`${BASE}/organizations/${encodeURIComponent(organizationId)}/reverification`, { method: "POST" });
 
 export const listMembers = (orgId: string) => apiRequest<Membership[]>(`${BASE}/organizations/${encodeURIComponent(orgId)}/members`);
 
@@ -131,7 +145,7 @@ export const listCapabilities = (orgId: string) => apiRequest<Capability[]>(`${B
 export const requestCapability = (orgId: string, request: { type: "ISSUER" | "VERIFIER"; credentialTypes: string[]; purpose: string; issuerDid?: string; clientId?: string; redirectUris?: string[]; requestedClaims?: string[] }) =>
   apiRequest<Capability>(`${BASE}/organizations/${encodeURIComponent(orgId)}/capabilities`, { method: "POST", body: compact(request) });
 
-export const reviewQueue = (status = "SUBMITTED") => apiRequest<ReviewItem[]>(`${BASE}/trust-review/organizations?status=${encodeURIComponent(status)}`);
+export const reviewQueue = (status: OrganizationStatus = "PENDING_MANUAL_REVIEW") => apiRequest<ReviewItem[]>(`${BASE}/trust-review/organizations?status=${encodeURIComponent(status)}`);
 export const capabilityQueue = (status = "PENDING") => apiRequest<Capability[]>(`${BASE}/trust-review/capabilities?status=${encodeURIComponent(status)}`);
 
 export const decideOrganization = (orgId: string, decision: { decision: string; entityVerified: boolean; entityEvidence: string; representativeVerified: boolean; representativeEvidence: string; note: string }, token: string | null) =>
@@ -212,7 +226,7 @@ export interface RegistryOrganization {
   legalName: string;
   organizationType: string;
   jurisdiction: string;
-  status: "ACTIVE" | "SUSPENDED" | "REVOKED";
+  status: "VERIFIED" | "SUSPENDED" | "EXPIRED" | "REVOKED";
   evidence: { entitySources: string[]; representativeSources: string[]; entityVerified: boolean; representativeVerified: boolean; decidedAt: string | null };
   history: RegistryHistory[];
   issuers: { capabilityId: string; issuerDid: string | null; status: string; credentialTypes: string[]; registryStatus: string; history: RegistryHistory[] }[];

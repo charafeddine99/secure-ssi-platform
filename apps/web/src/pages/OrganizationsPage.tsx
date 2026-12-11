@@ -17,6 +17,8 @@ import {
   type Organization,
   type OrganizationType,
   type OrgRole,
+  organizationStatusLabel,
+  requestReverification,
 } from "../api/organizations.ts";
 import { Page } from "../components/ui/PageHeader.tsx";
 import { OrganizationAuditPanel } from "../components/ssi/OrganizationAuditPanel.tsx";
@@ -30,7 +32,12 @@ import { ErrorState, LoadingState } from "../components/ui/States.tsx";
 import { useAsync } from "../lib/useAsync.ts";
 import { describeError } from "../lib/http.ts";
 
-const STATUS_TONE = { ACTIVE: "success", SUBMITTED: "warning", PENDING: "warning", REJECTED: "danger", SUSPENDED: "danger", REVOKED: "danger", REMOVED: "neutral" } as const;
+const STATUS_TONE = {
+  VERIFIED: "success", DRAFT: "neutral", SUBMITTED: "warning", PENDING_VERIFICATION: "warning", PENDING_MANUAL_REVIEW: "warning",
+  EXPIRED: "warning", REJECTED: "danger", SUSPENDED: "danger", REVOKED: "danger",
+  // capability and membership states share the badge colours
+  ACTIVE: "success", PENDING: "warning", REMOVED: "neutral",
+} as const;
 
 /** Your organizations, applying for one, and accepting an invitation. Every action is re-checked by the server. */
 export const OrganizationsPage: React.FC = () => {
@@ -54,7 +61,7 @@ export const OrganizationsPage: React.FC = () => {
                   <div className="fw-bold">{organization.legalName}</div>
                   <div className="text-secondary small">{organization.organizationType} · {membership.roles.join(", ")}</div>
                 </div>
-                <Badge tone={STATUS_TONE[organization.status]}>{organization.status}</Badge>
+                <Badge tone={STATUS_TONE[organization.status]}>{organizationStatusLabel(organization.status)}</Badge>
                 {membership.status === "ACTIVE" && organization.status !== "REVOKED" && (
                   <Button size="sm" variant="secondary" onClick={() => setSelected(organization.organizationId)}>Open</Button>
                 )}
@@ -161,7 +168,8 @@ const OrganizationWorkspace: React.FC<{ organization: Organization; membership: 
   const [code, setCode] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [cap, setCap] = React.useState({ type: "ISSUER" as "ISSUER" | "VERIFIER", credentialTypes: "", purpose: "", issuerDid: "", clientId: "", redirectUris: "", requestedClaims: "" });
-  const active = organization.status === "ACTIVE";
+  const active = organization.status === "VERIFIED";
+  const expires = organization.verificationExpiresAt ? new Date(organization.verificationExpiresAt).toLocaleDateString("en-GB") : null;
 
   const run = async (operation: () => Promise<unknown>, after?: () => void) => {
     setError(null);
@@ -174,8 +182,14 @@ const OrganizationWorkspace: React.FC<{ organization: Organization; membership: 
   };
 
   return (
-    <Card title={organization.legalName} subtitle={`${organization.organizationType} · your roles: ${membership.roles.join(", ")}`} actions={<Badge tone={STATUS_TONE[organization.status]}>{organization.status}</Badge>}>
-      {!active && <Alert tone="warning" live="polite" title="Read only" className="mb-3">This organization is {organization.status.toLowerCase()}: you can read it, but nothing can be changed or issued.</Alert>}
+    <Card title={organization.legalName} subtitle={`${organization.organizationType} · your roles: ${membership.roles.join(", ")}`} actions={<Badge tone={STATUS_TONE[organization.status]}>{organizationStatusLabel(organization.status)}</Badge>}>
+      {active && expires && <p className="text-secondary small mb-3">Verified until {expires}. After that, issuing and verifying stop until trust review verifies the organization again.</p>}
+      {!active && <Alert tone="warning" live="polite" title="Read only" className="mb-3">This organization is {organizationStatusLabel(organization.status).toLowerCase()}: you can read it, but nothing can be changed or issued.</Alert>}
+      {organization.status === "EXPIRED" && isAdmin && (
+        <div className="mb-3">
+          <Button size="sm" onClick={() => run(() => requestReverification(orgId), onChanged)}>Ask for verification again</Button>
+        </div>
+      )}
       {error && <Alert tone="danger" live="assertive" title="Not done" className="mb-3">{error}</Alert>}
       <h3 className="h4">Members</h3>
       {members.status === "success" && (
