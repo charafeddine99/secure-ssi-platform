@@ -16,6 +16,8 @@ from app.application.services.credential_proof_service import CredentialProofSer
 from app.main import app
 from app.infrastructure.fixtures.signed_credentials import build_signed_presentation
 
+pytestmark = pytest.mark.usefixtures("legacy_accounts_migrated_to_organizations")
+
 
 PASSWORDS = {
     "admin": "Admin-Prototype-2026!",

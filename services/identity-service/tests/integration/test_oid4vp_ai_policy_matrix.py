@@ -23,6 +23,8 @@ from app.infrastructure.cache_and_anchor import blockchain_anchor
 from app.application.services.oid4vp_service import fraud_client
 from app.api.v1 import dependencies
 from app.domain.oid4vp import ConsentAction, ConsentDecision
+
+pytestmark = pytest.mark.usefixtures("legacy_accounts_migrated_to_organizations")
 client = TestClient(app)
 
 PASSWORDS = {

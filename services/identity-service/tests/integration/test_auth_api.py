@@ -43,6 +43,8 @@ from app.infrastructure.crypto.local_issuer_key_provider import SYNTHETIC_ISSUER
 from app.main import app
 from tests.support.fake_mongo import FakeDatabase
 
+pytestmark = pytest.mark.usefixtures("legacy_accounts_migrated_to_organizations")
+
 
 FIXTURE_ROOT = Path(__file__).parents[1] / "fixtures"
 UNSIGNED_PATH = FIXTURE_ROOT / "unsigned-university-affiliation.vc.json"
@@ -407,12 +409,13 @@ def test_persistent_issuer_without_server_bound_did_cannot_create_or_list_offers
         json={"credential": load_json(UNSIGNED_PATH)},
     )
 
+    # Refused by the organization scope (STEP 1): no membership with an approved issuer capability.
     assert create_response.status_code == 403
-    assert create_response.json()["error"]["code"] == "PERMISSION_DENIED"
+    assert create_response.json()["error"]["code"] == "ORGANIZATION_PERMISSION_DENIED"
     assert list_response.status_code == 403
-    assert list_response.json()["error"]["code"] == "PERMISSION_DENIED"
+    assert list_response.json()["error"]["code"] == "ORGANIZATION_PERMISSION_DENIED"
     assert sign_response.status_code == 403
-    assert sign_response.json()["error"]["code"] == "PERMISSION_DENIED"
+    assert sign_response.json()["error"]["code"] == "ORGANIZATION_PERMISSION_DENIED"
 
 
 def test_persistent_issuer_can_sign_only_for_server_bound_issuer(
@@ -848,7 +851,7 @@ def test_verifier_is_forbidden_before_service_execution(
     )
 
     assert response.status_code == 403
-    assert response.json()["error"]["code"] == "PERMISSION_DENIED"
+    assert response.json()["error"]["code"] == "ORGANIZATION_PERMISSION_DENIED"
     assert spy.calls == 0
     assert "credentials:sign" not in body["user"]["permissions"]
     assert "proof" not in response.text

@@ -1,24 +1,19 @@
-"""Whether issuer and verifier operations are authorized through organizations.
+"""Issuer and verifier operations are always authorized through organizations.
 
-IDENTITY_ORGANIZATION_AUTHORIZATION_ENFORCED
+Issuing, revoking and verifying need an ACTIVE organization, an ACTIVE membership whose role grants the
+operation, and the matching ACTIVE capability. The global ``issuer`` and ``verifier`` account roles grant
+nothing on these operations, in every environment, development included; there is no fallback to them.
 
-- true: issuing, revoking and verifying need an ACTIVE organization, an ACTIVE membership whose role grants the
-  operation, and the matching ACTIVE capability. The global ``issuer`` and ``verifier`` account roles grant
-  nothing on these operations; there is no fallback to them.
-- false (development default): the earlier global-role behaviour, so accounts created before organizations
-  keep working until the owner has applied the account-to-organization migration.
-
-Production-like environments are always enforced, whatever the variable says.
+IDENTITY_ORGANIZATION_AUTHORIZATION_ENFORCED is no longer read: it used to switch development back to the
+global-role behaviour, and choosing a role must never be enough to act as an issuer or a verifier.
+Accounts created before organizations get their access through the reviewed migration plan
+(``app.tools.organization_migration_plan``), not through their old role.
 """
 
-import os
 from collections.abc import Mapping
-
-from app.config.environment_policy import is_production_like
 
 
 def organization_authorization_enforced(values: Mapping[str, str] | None = None) -> bool:
-    values = os.environ if values is None else values
-    if is_production_like(values.get("IDENTITY_ENVIRONMENT", "development")):
-        return True
-    return values.get("IDENTITY_ORGANIZATION_AUTHORIZATION_ENFORCED", "false").strip().casefold() == "true"
+    """Kept for callers such as the production preflight; the answer no longer depends on configuration."""
+    del values
+    return True

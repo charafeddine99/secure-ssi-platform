@@ -18,6 +18,8 @@ from app.infrastructure.fixtures.signed_credentials import (
     build_signed_presentation,
 )
 
+pytestmark = pytest.mark.usefixtures("legacy_accounts_migrated_to_organizations")
+
 client = TestClient(app)
 
 PASSWORDS = {

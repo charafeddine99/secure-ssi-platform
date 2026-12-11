@@ -572,7 +572,13 @@ class HolderPresentationService:
         presentation_id: str,
         *,
         actor_id: str | None = None,
+        owner_id: str | None = None,
     ) -> PersistedPresentation:
+        """The holder who made it, or whoever may read the challenge it answers.
+
+        ``owner_id`` is the verifying organization the caller acts for (checked by the organization scope),
+        so every member allowed to verify reads presentations made for that organization's challenges.
+        """
         presentation = self._repository.get(presentation_id)
         if presentation is None:
             raise PresentationNotFoundError(
@@ -593,6 +599,7 @@ class HolderPresentationService:
                     self._challenges.get_authorized(
                         presentation.challenge_id,
                         actor_id=actor_id,
+                        owner_id=owner_id,
                     )
                 except PresentationChallengeError:
                     pass

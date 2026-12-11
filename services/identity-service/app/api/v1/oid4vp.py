@@ -251,7 +251,7 @@ def list_verification_sessions(
     request: Request,
     limit: int = 50,
     offset: int = 0,
-    scope: VerifierScope = Depends(verifier_scope(Permission.PRESENTATIONS_VERIFY)),
+    scope: VerifierScope = Depends(verifier_scope()),
     service: Oid4vpService = Depends(get_oid4vp_service),
 ) -> VerificationSessionListResponse:
     if not 1 <= limit <= 100 or not 0 <= offset <= 10_000:
@@ -316,7 +316,7 @@ def list_verification_sessions(
 def create_verification_session(
     payload: CreateVerificationSessionRequest,
     request: Request,
-    scope: VerifierScope = Depends(verifier_scope(Permission.PRESENTATIONS_VERIFY)),
+    scope: VerifierScope = Depends(verifier_scope()),
     service: Oid4vpService = Depends(get_oid4vp_service),
 ) -> VerificationSessionResponse:
     signer = request_object_signer()
@@ -378,7 +378,7 @@ def create_verification_session(
 def get_verification_session(
     session_id: str,
     request: Request,
-    scope: VerifierScope = Depends(verifier_scope(Permission.PRESENTATIONS_VERIFY)),
+    scope: VerifierScope = Depends(verifier_scope()),
     service: Oid4vpService = Depends(get_oid4vp_service),
 ) -> VerificationSessionResponse:
     try:
@@ -535,7 +535,7 @@ def evaluate_session_dcql(
 )
 def cancel_verification_session(
     session_id: str,
-    scope: VerifierScope = Depends(verifier_scope(Permission.PRESENTATIONS_VERIFY)),
+    scope: VerifierScope = Depends(verifier_scope()),
     service: Oid4vpService = Depends(get_oid4vp_service),
 ) -> Response:
     try:

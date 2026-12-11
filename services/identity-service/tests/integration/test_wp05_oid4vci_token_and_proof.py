@@ -18,6 +18,8 @@ from app.services.credential_validator import CredentialProfileValidator
 from app.services.did_resolver import DidKeyResolver
 from app.application.services.oid4vci_service import build_holder_jwt_proof
 
+pytestmark = pytest.mark.usefixtures("legacy_accounts_migrated_to_organizations")
+
 PASSWORDS = {
     "admin": "Admin-Prototype-2026!",
     "issuer": "Issuer-Prototype-2026!",

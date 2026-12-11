@@ -271,9 +271,9 @@ def test_one_did_and_one_client_id_belong_to_one_organization(platform: Platform
 
 
 # ------------------------------------------------------------------ setting
-def test_enforcement_setting() -> None:
-    assert organization_authorization_enforced({}) is False
+def test_enforcement_cannot_be_switched_off() -> None:
+    assert organization_authorization_enforced({}) is True
     assert organization_authorization_enforced({"IDENTITY_ORGANIZATION_AUTHORIZATION_ENFORCED": "true"}) is True
-    for production in ("production", "prd", "staging", ""):
+    for production in ("development", "test", "production", "prd", "staging", ""):
         assert organization_authorization_enforced({
             "IDENTITY_ENVIRONMENT": production, "IDENTITY_ORGANIZATION_AUTHORIZATION_ENFORCED": "false"}) is True

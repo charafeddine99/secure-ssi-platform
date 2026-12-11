@@ -1,27 +1,16 @@
 import { apiRequest, assertShape } from "../lib/http.ts";
 import { stepUpHeaders } from "./stepUp.ts";
 
-export type RegistrationRole = "holder" | "issuer" | "verifier" | "admin";
+// Public sign-up creates personal (holder) accounts only; "admin" needs a one-time invitation. Issuer and
+// verifier access comes from an approved organization, never from the sign-up form.
+export type RegistrationRole = "holder" | "admin";
 
 export interface RegistrationInput {
   email: string;
   displayName: string;
   password: string;
   role: RegistrationRole;
-  organization?: string;
-  purpose?: string;
   invitationCode?: string;
-}
-
-export interface OnboardingItem {
-  requestId: string;
-  email: string;
-  displayName: string;
-  role: string;
-  organization: string;
-  purpose: string;
-  status: string;
-  createdAt: string;
 }
 
 export async function registerAccount(input: RegistrationInput): Promise<string> {
@@ -32,20 +21,6 @@ export async function registerAccount(input: RegistrationInput): Promise<string>
   });
   assertShape(typeof body?.message === "string", "registration response");
   return body.message as string;
-}
-
-export async function fetchOnboardingRequests(): Promise<OnboardingItem[]> {
-  const body = await apiRequest<OnboardingItem[]>("/api/v1/identity/admin/onboarding");
-  assertShape(Array.isArray(body), "onboarding list");
-  return body;
-}
-
-export function decideOnboarding(requestId: string, decision: "approve" | "reject", note: string, stepUpToken: string | null): Promise<OnboardingItem> {
-  return apiRequest<OnboardingItem>(`/api/v1/identity/admin/onboarding/${encodeURIComponent(requestId)}/${decision}`, {
-    method: "POST",
-    body: { note },
-    headers: stepUpHeaders(stepUpToken),
-  });
 }
 
 /** Platform roles an invitation can grant (P-02). Organization roles come from organization invitations. */

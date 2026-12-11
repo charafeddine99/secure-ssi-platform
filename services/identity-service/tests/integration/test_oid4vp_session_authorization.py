@@ -13,6 +13,8 @@ from app.domain.oid4vp import SessionNotFoundError, VerificationSession
 from app.domain.permissions import Role
 from app.main import app
 
+pytestmark = pytest.mark.usefixtures("legacy_accounts_migrated_to_organizations")
+
 
 PASSWORDS = {
     "verifier": "Verifier-Prototype-2026!",
@@ -143,8 +145,8 @@ def test_holder_gets_only_authenticated_protocol_request_context() -> None:
         assert "verificationResult" not in payload
         assert "disclosedClaims" not in payload
         assert "rejectionReason" not in payload
-        # A personal (legacy) verifier account is not in the trust registry; the wallet warns.
-        assert payload["verifierTrust"]["status"] == "NOT_REGISTERED"
+        # Requests are always made for a verifying organization now (STEP 1); an active one is in the registry.
+        assert payload["verifierTrust"]["status"] == "REGISTERED"
 
         wrong_role = client.get(path, headers=verifier_headers)
         assert wrong_role.status_code == 403

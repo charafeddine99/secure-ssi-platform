@@ -58,11 +58,11 @@ def test_an_explicit_dcql_query_inside_the_approval_is_accepted(world: Enforced)
     assert made.status_code == 201, made.text
 
 
-def test_the_legacy_account_scope_is_unchanged(world: Enforced) -> None:
-    world.enforced = False
-    made = world.as_(LEGACY_VERIFIER).post("/api/v1/oid4vp/requests", json={
+def test_a_global_verifier_role_has_no_unchecked_scope(world: Enforced) -> None:
+    # STEP 1: there is no legacy account scope to fall back to, so nothing outside an approval gets through.
+    refused = world.as_(LEGACY_VERIFIER).post("/api/v1/oid4vp/requests", json={
         **REQUEST, "requestedFields": ["anything"]})
-    assert made.status_code == 201
+    assert refused.status_code == 403
 
 
 def test_a_verifier_capability_records_claims_and_needs_them_to_be_approved() -> None:

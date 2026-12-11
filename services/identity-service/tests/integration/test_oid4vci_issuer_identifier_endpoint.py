@@ -14,6 +14,8 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 
+pytestmark = pytest.mark.usefixtures("legacy_accounts_migrated_to_organizations")
+
 ISSUER = "https://issuer.sec-test.example"
 client = TestClient(app)
 

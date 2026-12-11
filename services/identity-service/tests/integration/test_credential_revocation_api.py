@@ -49,6 +49,8 @@ from app.infrastructure.status_list_document_generator import (
 from app.main import app
 from tests.support.fake_mongo import FakeCollection
 
+pytestmark = pytest.mark.usefixtures("legacy_accounts_migrated_to_organizations")
+
 
 NOW = datetime(2026, 7, 24, 12, 0, tzinfo=UTC)
 CREDENTIAL_ID = "urn:uuid:credential-revocation-test"
@@ -282,7 +284,7 @@ def test_verifier_and_anonymous_user_cannot_revoke(
     )
 
     assert verifier.status_code == 403
-    assert verifier.json()["error"]["code"] == "PERMISSION_DENIED"
+    assert verifier.json()["error"]["code"] == "ORGANIZATION_PERMISSION_DENIED"
     assert anonymous.status_code == 401
     assert anonymous.json()["error"]["code"] == "AUTHENTICATION_REQUIRED"
     stored = runtime.credential_repository.get_by_credential_id(
@@ -532,7 +534,7 @@ def test_cross_issuer_and_admin_revocation_forbidden(
         headers=auth_headers(client, "admin"),
     )
     assert res_admin.status_code == 403
-    assert res_admin.json()["error"]["code"] == "PERMISSION_DENIED"
+    assert res_admin.json()["error"]["code"] == "ORGANIZATION_PERMISSION_DENIED"
 
 
 def test_persistent_issuer_binding_blocks_foreign_revoke_and_history(

@@ -47,6 +47,8 @@ from app.services.did_resolver import CompositeDidResolver
 from tests.support.did_web_test_fixture import DidWebTestFixtureResolver
 from tests.support.fake_mongo import FakeDatabase
 
+pytestmark = pytest.mark.usefixtures("legacy_accounts_migrated_to_organizations")
+
 
 FIXTURE_ROOT = Path(__file__).parents[1] / "fixtures"
 UNSIGNED_PATH = FIXTURE_ROOT / "unsigned-university-affiliation.vc.json"
