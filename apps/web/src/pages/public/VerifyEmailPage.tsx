@@ -13,9 +13,11 @@ import { Alert } from "../../components/ui/Alert.tsx";
 import { Button } from "../../components/ui/Button.tsx";
 import { TextField } from "../../components/ui/Field.tsx";
 import { describeError, isApiError } from "../../lib/http.ts";
+import { ThemeCorner } from "../../theme/ThemeCorner.tsx";
 
 const Shell: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
   <div className="page page-center">
+      <ThemeCorner />
     <main id="main" tabIndex={-1} className="container container-tight py-4">
       <div className="mb-4 d-flex justify-content-center"><BrandMark /></div>
       <div className="card card-md">

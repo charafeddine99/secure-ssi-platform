@@ -2090,3 +2090,24 @@ html[data-bs-theme="light"][data-ssi-backdrop="video"] .ssi-hero .lead,
 html[data-bs-theme="light"][data-ssi-backdrop="video"] .ssi-band .page-description {
   color: #334155;
 }
+
+/* Theme controls on stand-alone pages without a top bar. */
+.ssi-theme-corner {
+  position: fixed;
+  top: 0.75rem;
+  right: 0.75rem;
+  z-index: 1030;
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border-radius: var(--tblr-border-radius-lg);
+  background: color-mix(in oklab, var(--tblr-bg-surface) 78%, transparent);
+  border: 1px solid var(--tblr-border-color);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* Light mode: Tabler's yellow warning text is below AA on white; use a darker amber. */
+html[data-bs-theme="light"] .text-warning {
+  color: #92400e !important;
+}

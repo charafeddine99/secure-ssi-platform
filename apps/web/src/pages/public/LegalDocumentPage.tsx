@@ -1,6 +1,7 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import { Alert } from "../../components/ui/Alert.tsx";
+import { ThemeCorner } from "../../theme/ThemeCorner.tsx";
 
 export type LegalDocumentKind = "privacy-notice" | "terms-of-use";
 
@@ -34,6 +35,7 @@ export const LegalDocumentPage: React.FC<{ kind: LegalDocumentKind }> = ({ kind 
   React.useEffect(() => { document.title = `${document_.title} · Secure SSI Platform`; }, [document_.title]);
   return (
     <div className="page page-center">
+      <ThemeCorner />
       <main id="main" tabIndex={-1} className="container container-tight py-4">
         <div className="card card-md">
           <div className="card-body">

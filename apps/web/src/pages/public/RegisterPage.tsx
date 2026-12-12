@@ -8,6 +8,7 @@ import { Button } from "../../components/ui/Button.tsx";
 import { TextField } from "../../components/ui/Field.tsx";
 import { describeError } from "../../lib/http.ts";
 import { solveProofOfWork } from "../../lib/proofOfWork.ts";
+import { ThemeCorner } from "../../theme/ThemeCorner.tsx";
 import {
   NAME_MAX,
   PASSWORD_MAX,
@@ -128,6 +129,7 @@ export const RegisterPage: React.FC = () => {
 
   return (
     <div className="page page-center">
+      <ThemeCorner />
       <main id="main" tabIndex={-1} className="container container-tight py-4">
         <div className="mb-4 d-flex justify-content-center"><BrandMark /></div>
         <div className="card card-md">
