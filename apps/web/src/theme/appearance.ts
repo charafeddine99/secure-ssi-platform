@@ -49,9 +49,9 @@ function isOneOf<T extends string>(value: unknown, options: readonly T[]): value
   return typeof value === "string" && (options as readonly string[]).includes(value);
 }
 
-/** Light mode uses a flat surface while preserving the saved dark-mode backdrop choice. */
+/** The saved backdrop applies in both themes; light mode only changes its overlay (app.css). */
 export function effectiveBackdrop(value: Pick<Appearance, "mode" | "backdrop">): Backdrop {
-  return value.mode === "light" ? "plain" : value.backdrop;
+  return value.backdrop;
 }
 
 export function readAppearance(): Appearance {
@@ -105,6 +105,27 @@ export function useArtArea(area: ArtArea): void {
   React.useEffect(() => {
     document.documentElement.setAttribute("data-ssi-area", area);
   }, [area]);
+}
+
+/**
+ * How strongly the shared backdrop shows. Public and sign-in pages are "vivid";
+ * signed-in workspaces (tables, forms, dashboards) are "calm" so data stays easy to read.
+ */
+export type BackdropIntensity = "vivid" | "calm";
+
+const CALM_PATHS = ["/wallet", "/credentials", "/consent", "/issuer", "/verifier", "/guardian", "/admin", "/account", "/organizations"];
+
+export function intensityForPath(pathname: string): BackdropIntensity {
+  return CALM_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`)) ? "calm" : "vivid";
+}
+
+/** Sets html[data-ssi-intensity] and html[data-ssi-area] from the current route, on every page. */
+export function useRouteBackdrop(pathname: string): void {
+  React.useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.setAttribute("data-ssi-intensity", intensityForPath(pathname));
+    root.setAttribute("data-ssi-area", areaForPath(pathname));
+  }, [pathname]);
 }
 
 export interface AppearanceContextValue {

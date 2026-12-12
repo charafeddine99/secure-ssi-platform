@@ -1955,14 +1955,39 @@ html[data-bs-theme="dark"] .badge.bg-red-lt {
 .ssi-pass-note { font-size: 0.8125rem; color: rgba(255, 255, 255, 0.92); }
 .ssi-pass-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 
-/* ---------- Ambient video background (dark mode, v1.mp4) ---------- */
+/* =====================================================================
+ * Shared background video (v1.mp4): every page, both themes.
+ * Rendered once by AppearanceProvider (theme/VideoBackdrop.tsx).
+ * The overlay (--ssi-scrim) depends on the theme and on the page density:
+ *   html[data-ssi-intensity="vivid"]  public, sign-in and sign-up pages
+ *   html[data-ssi-intensity="calm"]   signed-in workspaces with forms and tables
+ * The poster shows while loading, on error, under reduced motion and Save-Data.
+ * ===================================================================== */
+html {
+  --ssi-scrim: rgba(7, 11, 22, 0.78);
+}
+
+html[data-bs-theme="dark"][data-ssi-intensity="calm"] {
+  --ssi-scrim: linear-gradient(180deg, rgba(7, 11, 22, 0.86) 0%, rgba(7, 11, 22, 0.93) 100%);
+}
+
+html[data-bs-theme="light"] {
+  --ssi-scrim: linear-gradient(180deg, rgba(246, 248, 252, 0.7) 0%, rgba(238, 242, 255, 0.8) 100%);
+}
+
+html[data-bs-theme="light"][data-ssi-intensity="calm"] {
+  --ssi-scrim: linear-gradient(180deg, rgba(246, 248, 252, 0.86) 0%, rgba(246, 248, 252, 0.93) 100%);
+}
+
 .ssi-video-backdrop {
   position: fixed;
   inset: 0;
   z-index: 0;
   pointer-events: none;
   overflow: hidden;
-  background: linear-gradient(160deg, var(--ssi-navy-950) 0%, var(--ssi-navy-900) 55%, var(--ssi-navy-800) 100%);
+  background:
+    var(--ssi-backdrop-poster, none) center / cover no-repeat,
+    linear-gradient(160deg, var(--ssi-navy-950) 0%, var(--ssi-navy-900) 55%, var(--ssi-navy-800) 100%);
 }
 
 .ssi-video-backdrop-media {
@@ -1978,27 +2003,45 @@ html[data-bs-theme="dark"] .badge.bg-red-lt {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: rgba(7, 11, 22, 0.78);
+  background: var(--ssi-scrim);
+  transition: background 240ms ease;
 }
 
-html[data-bs-theme="dark"][data-ssi-backdrop="video"] #root > .page,
-html[data-bs-theme="dark"][data-ssi-backdrop="video"] #root > .page-body {
+/* Light mode: soften the footage itself so the white overlay reads as a gentle tint. */
+html[data-bs-theme="light"] .ssi-video-backdrop {
+  filter: saturate(0.8) brightness(1.1);
+}
+
+html[data-ssi-backdrop="video"] #root > .page,
+html[data-ssi-backdrop="video"] #root > .page-body {
   position: relative;
   z-index: 1;
 }
 
-html[data-bs-theme="dark"][data-ssi-backdrop="video"] .ssi-scene {
+html[data-ssi-backdrop="video"] .ssi-scene {
   display: none;
 }
 
-html[data-bs-theme="dark"][data-ssi-backdrop="video"] .ssi-band {
+/* Header band and landing hero sit directly on the video. */
+html[data-ssi-backdrop="video"] .ssi-band {
   background: transparent !important;
   mask-image: none;
 }
 
-html[data-bs-theme="dark"][data-ssi-backdrop="video"] .ssi-band > .ssi-band-art,
-html[data-bs-theme="dark"][data-ssi-backdrop="video"] .ssi-band::before,
-html[data-bs-theme="dark"][data-ssi-backdrop="video"] .ssi-band::after {
+html[data-ssi-backdrop="video"] .ssi-band > .ssi-band-art,
+html[data-ssi-backdrop="video"] .ssi-band::before,
+html[data-ssi-backdrop="video"] .ssi-band::after {
+  display: none;
+}
+
+html[data-bs-theme="light"][data-ssi-backdrop="video"] .ssi-band {
+  background:
+    radial-gradient(55% 120% at 85% 0%, color-mix(in oklab, var(--tblr-primary) 14%, transparent), transparent 70%),
+    linear-gradient(180deg, rgba(238, 242, 255, 0.55) 0%, rgba(246, 248, 252, 0) 100%) !important;
+}
+
+/* Sign-in cover and form panel. */
+html[data-ssi-backdrop="video"] .ssi-auth-cover::before {
   display: none;
 }
 
@@ -2006,8 +2049,10 @@ html[data-bs-theme="dark"][data-ssi-backdrop="video"] .ssi-auth-cover {
   background: linear-gradient(160deg, rgba(7, 11, 22, 0.12), rgba(11, 18, 34, 0.32)) !important;
 }
 
-html[data-bs-theme="dark"][data-ssi-backdrop="video"] .ssi-auth-cover::before {
-  display: none;
+html[data-bs-theme="light"][data-ssi-backdrop="video"] .ssi-auth-cover {
+  background:
+    radial-gradient(60% 60% at 70% 30%, color-mix(in oklab, var(--tblr-primary) 12%, transparent), transparent 70%),
+    linear-gradient(160deg, rgba(238, 242, 255, 0.35), rgba(248, 250, 252, 0.15)) !important;
 }
 
 html[data-bs-theme="dark"][data-ssi-backdrop="video"] .ssi-auth-panel {
@@ -2016,14 +2061,32 @@ html[data-bs-theme="dark"][data-ssi-backdrop="video"] .ssi-auth-panel {
   -webkit-backdrop-filter: blur(18px) saturate(140%);
 }
 
+html[data-bs-theme="light"][data-ssi-backdrop="video"] .ssi-auth-panel {
+  background: rgba(255, 255, 255, 0.9) !important;
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+}
+
 @media (max-width: 991.98px) {
-  html[data-bs-theme="dark"][data-ssi-backdrop="video"] .ssi-auth-panel {
+  html[data-bs-theme][data-ssi-backdrop="video"] .ssi-auth-panel {
     background: transparent !important;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
 
-  html[data-bs-theme="dark"][data-ssi-backdrop="video"] .ssi-auth-panel::before {
+  html[data-bs-theme][data-ssi-backdrop="video"] .ssi-auth-panel::before {
     display: none;
   }
+}
+
+@media print {
+  .ssi-video-backdrop {
+    display: none;
+  }
+}
+
+/* Light mode over the video: hero copy one step darker so it stays AA over bright frames. */
+html[data-bs-theme="light"][data-ssi-backdrop="video"] .ssi-hero .lead,
+html[data-bs-theme="light"][data-ssi-backdrop="video"] .ssi-band .page-description {
+  color: #334155;
 }

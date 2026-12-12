@@ -1,12 +1,14 @@
 import React from "react";
 import { IconPlayerPause, IconPlayerPlay } from "@tabler/icons-react";
 import { useAppearance } from "./appearance.ts";
+import { useBackdropCanPlay } from "./backdropMotion.ts";
 
-/** Pause/play toggle for the dark-mode background video. */
+/** Pause/play toggle for the shared background video (both themes). */
 export const VideoToggle: React.FC<{ className?: string }> = ({ className }) => {
-  const { appearance, activeBackdrop, videoPaused, toggleVideoPaused } = useAppearance();
+  const { activeBackdrop, videoPaused, toggleVideoPaused } = useAppearance();
+  const canPlay = useBackdropCanPlay();
 
-  if (appearance.mode !== "dark" || activeBackdrop !== "video") {
+  if (activeBackdrop !== "video" || !canPlay) {
     return null;
   }
 
