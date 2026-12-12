@@ -339,6 +339,7 @@ def test_production_process_loads_no_development_key_module() -> None:
             "IDENTITY_REVOCATION_LEDGER_MAC_KEY_BASE64": "A" * 44,
             "IDENTITY_REVOCATION_ANCHOR_PATH": "/tmp/anchor.json",
             "IDENTITY_STEP_UP_SECRET": "s" * 40,
+            "IDENTITY_EMAIL_CODE_SECRET": "e" * 40,
             "IDENTITY_MFA_FACTOR_KEY_BASE64": "QUFB" * 10 + "QUE=",
         },
         capture_output=True,

@@ -116,8 +116,8 @@ class World:
 def test_required_by_default_only_in_production_like_environments() -> None:
     assert load_email_verification_settings({"IDENTITY_ENVIRONMENT": "development"}).required is False
     assert load_email_verification_settings({}).required is False
-    assert load_email_verification_settings({"IDENTITY_ENVIRONMENT": "production",
-                                             "IDENTITY_WEB_ORIGIN": ORIGIN}).required is True
+    assert load_email_verification_settings({"IDENTITY_ENVIRONMENT": "production", "IDENTITY_WEB_ORIGIN": ORIGIN,
+                                             "IDENTITY_EMAIL_CODE_SECRET": "c" * 32}).required is True
     assert load_email_verification_settings({"IDENTITY_ENVIRONMENT": "development",
                                              "IDENTITY_EMAIL_VERIFICATION_REQUIRED": "true"}).required is True
 
@@ -224,6 +224,7 @@ def test_resend_replaces_the_link_and_the_old_one_stops_working() -> None:
     world = World()
     world.register()
     first = world.token()
+    world.clock.now += timedelta(seconds=61)  # past the one-minute resend cooldown
     pending = world.service.resend("new.person@example.test")
     assert pending is not None
     second = pending.link.split("#token=", 1)[1]

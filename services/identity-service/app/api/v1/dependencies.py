@@ -1130,6 +1130,7 @@ def get_security_notifier(
         clock=clock,
         link_minutes=reset_settings.token_ttl_seconds // 60,
         verification_hours=max(1, _EMAIL_VERIFICATION_SETTINGS.token_ttl_seconds // 3600),
+        code_minutes=max(1, _EMAIL_VERIFICATION_SETTINGS.code_ttl_seconds // 60),
     )
 
 

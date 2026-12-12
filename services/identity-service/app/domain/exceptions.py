@@ -151,7 +151,7 @@ class EmailVerificationUnavailableError(AccountSecurityError):
 class EmailVerificationTokenInvalidError(AccountSecurityError):
     status_code = 400
     code = "EMAIL_VERIFICATION_LINK_INVALID"
-    message = "This confirmation link is invalid, already used or expired. Ask for a new one."
+    message = "This confirmation code or link is invalid, already used or expired. Ask for a new one."
 
 
 class EmailVerificationRateLimitedError(AccountSecurityError):

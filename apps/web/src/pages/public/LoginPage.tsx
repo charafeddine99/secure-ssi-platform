@@ -98,9 +98,10 @@ export const LoginPage: React.FC = () => {
                           {resend.answer ? (
                             <span role="status">{resend.answer}</span>
                           ) : (
-                            <Button type="button" variant="secondary" size="sm" loading={resend.busy} onClick={onResend} icon={<IconMail aria-hidden="true" />}>Send a new link</Button>
+                            <Button type="button" variant="secondary" size="sm" loading={resend.busy} onClick={onResend} icon={<IconMail aria-hidden="true" />}>Send a new code</Button>
                           )}
                           {resend.error && <div className="text-danger mt-1" role="alert">{resend.error}</div>}
+                          <Link className="btn btn-link btn-sm ps-0" to="/verify-email" state={{ email: unverified }}>I have a code</Link>
                         </div>
                       </Alert>
                     </div>

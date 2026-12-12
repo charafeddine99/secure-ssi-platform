@@ -237,9 +237,12 @@ def register_account(
     _audit(audit_events, AuditEventType.ACCOUNT_REGISTERED, user.id, user.id)
     if verification.required:
         pending = verification.start(user)
-        _audit(audit_events, AuditEventType.EMAIL_VERIFICATION_SENT, user.id, user.id)
-        # Off the request path, so the answer takes as long for an address that already exists.
-        dispatcher.submit(notifier.notify, user.id, NoticeKind.EMAIL_VERIFICATION, link=pending.link)
+        if pending is not None:
+            _audit(audit_events, AuditEventType.EMAIL_VERIFICATION_SENT, user.id, user.id)
+            # Off the request path, so the answer takes as long for an address that already exists.
+            dispatcher.submit(
+                notifier.notify, user.id, NoticeKind.EMAIL_VERIFICATION, link=pending.link, code=pending.code,
+            )
     return response
 
 

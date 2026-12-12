@@ -104,9 +104,10 @@ TEMPLATES: dict[NoticeKind, tuple[str, str]] = {
     NoticeKind.EMAIL_VERIFICATION: (
         "Confirm your e-mail address for Secure SSI",
         "Someone created a Secure SSI account with this address. To confirm the address and be able to sign "
-        "in, open this link within {hours} hours:\n\n{link}\n\nThe link works once. Confirming proves only "
-        "that you control this mailbox. If you did not create an account, ignore this message: the account "
-        "cannot be used without the link.",
+        "in, enter this code on the sign-up page within {code_minutes} minutes:\n\n    {code}\n\nOr open "
+        "this link within {hours} hours:\n\n{link}\n\nThe code and the link work once; a newer e-mail "
+        "replaces them. Confirming proves only that you control this mailbox; the code is not used to sign "
+        "in. If you did not create an account, ignore this message: the account cannot be used without it.",
     ),
     NoticeKind.SUSPICIOUS_SIGN_IN: (
         "Many failed sign-ins on your Secure SSI account",
@@ -133,6 +134,7 @@ class SecurityNotifier:
         clock: Callable[[], datetime],
         link_minutes: int = 30,
         verification_hours: int = 24,
+        code_minutes: int = 15,
     ) -> None:
         self._sender = sender
         self._records = records
@@ -140,12 +142,13 @@ class SecurityNotifier:
         self._clock = clock
         self._link_minutes = link_minutes
         self._verification_hours = verification_hours
+        self._code_minutes = code_minutes
 
     @property
     def provider(self) -> str:
         return self._sender.provider
 
-    def notify(self, user_id: str, kind: NoticeKind, *, link: str | None = None) -> str:
+    def notify(self, user_id: str, kind: NoticeKind, *, link: str | None = None, code: str | None = None) -> str:
         """Send one notice and record the outcome. Never raises. Returns the recorded status."""
         now = self._clock().astimezone(UTC)
         record: dict[str, Any] = {
@@ -157,7 +160,7 @@ class SecurityNotifier:
             "expiresAt": now + _RETENTION,
         }
         try:
-            status, reason = self._deliver(user_id, kind, link, now)
+            status, reason = self._deliver(user_id, kind, link, now, code=code)
         except Exception as error:  # noqa: BLE001 - a notice must never break the caller
             status, reason = "failed", f"unexpected_{type(error).__name__}"
         record.update({"status": status, "reason": reason, "finishedAt": self._clock().astimezone(UTC)})
@@ -169,7 +172,9 @@ class SecurityNotifier:
             _LOGGER.error("Security notice %s was not delivered: %s", kind.value, reason)
         return status
 
-    def _deliver(self, user_id: str, kind: NoticeKind, link: str | None, now: datetime) -> tuple[str, str]:
+    def _deliver(
+        self, user_id: str, kind: NoticeKind, link: str | None, now: datetime, *, code: str | None = None,
+    ) -> tuple[str, str]:
         cooldown = COOLDOWNS.get(kind)
         if cooldown is not None and self._records.find_one(
             {"userId": user_id, "kind": kind.value, "status": "sent", "createdAt": {"$gte": now - cooldown}}
@@ -185,9 +190,9 @@ class SecurityNotifier:
                 return "failed", "missing_link"
             body = body.format(link=link, minutes=self._link_minutes)
         elif kind is NoticeKind.EMAIL_VERIFICATION:
-            if not link:
+            if not link or not code:
                 return "failed", "missing_link"
-            body = body.format(link=link, hours=self._verification_hours)
+            body = body.format(link=link, hours=self._verification_hours, code=code, code_minutes=self._code_minutes)
         try:
             self._sender.send(OutgoingEmail(to=address, subject=subject, text=body + _SIGNATURE))
         except EmailDeliveryError as error:

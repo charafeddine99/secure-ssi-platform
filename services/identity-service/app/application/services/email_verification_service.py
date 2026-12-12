@@ -9,11 +9,18 @@
 - Asking for a new link answers the same way for every address (no account enumeration) and is limited per
   address with the same atomic counter as password reset (SEC-05).
 - Confirming an address proves control of the mailbox only; it is not a legal identity check.
+- Holder plan step 3: the same e-mail carries a 6-digit code (``secrets``). Only HMAC-SHA256(server secret,
+  account id + code) is stored, next to the link digest, so a new e-mail replaces both. A code lives
+  ``code_ttl_seconds``, allows ``code_max_attempts`` guesses (counted atomically before comparing) and works
+  once. Using the link or the code uses up both. Codes and links are never logged or put in audit records.
+- A new e-mail is sent at most once per ``resend_cooldown_seconds`` per account and ``max_requests_per_hour``
+  per address, the first one included. The code only confirms the address: it is not a sign-in factor.
 """
 
 from __future__ import annotations
 
 import hashlib
+import hmac
 import re
 import secrets
 from collections.abc import Callable
@@ -39,6 +46,7 @@ EMAIL_VERIFICATION_TOKENS_COLLECTION = "email_verification_tokens"
 EMAIL_VERIFICATION_REQUESTS_COLLECTION = "email_verification_requests"
 EMAIL_VERIFICATION_STATE_COLLECTION = "email_verification_state"
 _TOKEN = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
+_CODE = re.compile(r"^[0-9]{6}$")
 
 
 def _digest(token: str) -> str:
@@ -57,9 +65,10 @@ def _aware(value: datetime) -> datetime:
 class PendingVerificationEmail:
     user_id: str
     link: str
+    code: str = ""
 
     def __repr__(self) -> str:
-        return f"PendingVerificationEmail(user_id={self.user_id!r}, link=<redacted>)"
+        return f"PendingVerificationEmail(user_id={self.user_id!r}, link=<redacted>, code=<redacted>)"
 
 
 class EmailVerificationService:
@@ -94,8 +103,16 @@ class EmailVerificationService:
     def link_hours(self) -> int:
         return max(1, self._settings.token_ttl_seconds // 3600)
 
-    def start(self, user: PersistedUser) -> PendingVerificationEmail:
-        """Mark a new account as unverified and prepare its first link. Call only when ``required``."""
+    @property
+    def code_minutes(self) -> int:
+        return max(1, self._settings.code_ttl_seconds // 60)
+
+    def start(self, user: PersistedUser) -> PendingVerificationEmail | None:
+        """Mark a new account as pending and prepare its first e-mail. Call only when ``required``.
+
+        None when the address already used its hourly e-mails (an earlier, deleted account): the account stays
+        pending and a new e-mail can be asked for later.
+        """
         if not self.available:
             raise EmailVerificationUnavailableError()
         now = self._now()
@@ -107,6 +124,10 @@ class EmailVerificationService:
             )
         except PyMongoError as error:
             raise PersistenceUnavailableError("E-mail verification is unavailable.") from error
+        try:
+            PasswordResetService._count_request(self, verification_address_key(user.username))  # type: ignore[arg-type]
+        except PasswordResetRateLimitedError:
+            return None
         return self._issue(user.id, now)
 
     def resend(self, address: str) -> PendingVerificationEmail | None:
@@ -127,7 +148,15 @@ class EmailVerificationService:
             raise PersistenceUnavailableError("E-mail verification is unavailable.") from error
         if not state or not state.get("required") or state.get("verifiedAt") is not None:
             return None
-        return self._issue(user.id, self._now())
+        now = self._now()
+        try:
+            current = self._tokens.find_one({"_id": user.id})
+        except PyMongoError as error:
+            raise PersistenceUnavailableError("E-mail verification is unavailable.") from error
+        cooldown = timedelta(seconds=self._settings.resend_cooldown_seconds)
+        if current and current.get("createdAt") and _aware(current["createdAt"]) > now - cooldown:
+            return None  # the last e-mail is under a minute old; the answer outside stays the same
+        return self._issue(user.id, now)
 
     def confirm(self, token: str) -> str:
         """Confirm the address behind a link. Returns the account id."""
@@ -137,19 +166,56 @@ class EmailVerificationService:
         try:
             record = self._tokens.find_one_and_update(
                 {"tokenHash": _digest(token), "usedAt": None, "expiresAt": {"$gt": now}},
-                {"$set": {"usedAt": now}},
+                {"$set": {"usedAt": now, "codeUsedAt": now}},
                 return_document=ReturnDocument.AFTER,
             )
             if record is None:
                 raise EmailVerificationTokenInvalidError()
-            self._state.update_one(
-                {"_id": record["_id"]},
-                {"$set": {"required": True, "verifiedAt": now}},
-                upsert=True,
-            )
+            self._mark_verified(str(record["_id"]), now)
         except PyMongoError as error:
             raise PersistenceUnavailableError("E-mail verification is unavailable.") from error
         return str(record["_id"])
+
+    def confirm_code(self, address: str, code: str) -> str:
+        """Confirm an address with the 6-digit code from its latest e-mail. Returns the account id.
+
+        Every failure (unknown address, no open code, expired, used, too many attempts, wrong code) raises the
+        same error, so the answer says nothing about whether the address has an account.
+        """
+        if not isinstance(code, str) or not _CODE.fullmatch(code):
+            raise EmailVerificationTokenInvalidError()
+        now = self._now()
+        try:
+            user = self._users.get_by_username(address.strip().casefold())
+            if user is None:
+                raise EmailVerificationTokenInvalidError()
+            # Count the attempt first, atomically, so parallel guesses cannot exceed the limit.
+            record = self._tokens.find_one_and_update(
+                {"_id": user.id, "codeMac": {"$ne": None}, "codeUsedAt": None, "codeExpiresAt": {"$gt": now},
+                 "codeAttempts": {"$lt": self._settings.code_max_attempts}},
+                {"$inc": {"codeAttempts": 1}},
+                return_document=ReturnDocument.AFTER,
+            )
+            if record is None or not hmac.compare_digest(record["codeMac"], self._code_mac(user.id, code)):
+                raise EmailVerificationTokenInvalidError()
+            # Single use: only the request that flips codeUsedAt confirms.
+            claimed = self._tokens.find_one_and_update(
+                {"_id": user.id, "codeMac": record["codeMac"], "codeUsedAt": None},
+                {"$set": {"codeUsedAt": now, "usedAt": now}},
+            )
+            if claimed is None:
+                raise EmailVerificationTokenInvalidError()
+            self._mark_verified(user.id, now)
+        except PyMongoError as error:
+            raise PersistenceUnavailableError("E-mail verification is unavailable.") from error
+        return user.id
+
+    def _mark_verified(self, user_id: str, now: datetime) -> None:
+        self._state.update_one({"_id": user_id}, {"$set": {"required": True, "verifiedAt": now}}, upsert=True)
+
+    def _code_mac(self, user_id: str, code: str) -> str:
+        key = self._settings.code_secret.encode()
+        return hmac.new(key, f"email-code:{user_id}:{code}".encode(), hashlib.sha256).hexdigest()
 
     def blocks_sign_in(self, user_id: str) -> bool:
         """True only for accounts registered under required verification that have not confirmed yet."""
@@ -171,7 +237,9 @@ class EmailVerificationService:
 
     def _issue(self, user_id: str, now: datetime) -> PendingVerificationEmail:
         token = secrets.token_urlsafe(32)
+        code = f"{secrets.randbelow(1_000_000):06d}"
         try:
+            # One record per account: the new link and code replace the previous ones.
             self._tokens.update_one(
                 {"_id": user_id},
                 {"$set": {
@@ -179,13 +247,19 @@ class EmailVerificationService:
                     "createdAt": now,
                     "expiresAt": now + timedelta(seconds=self._settings.token_ttl_seconds),
                     "usedAt": None,
+                    "codeMac": self._code_mac(user_id, code),
+                    "codeExpiresAt": now + timedelta(seconds=self._settings.code_ttl_seconds),
+                    "codeAttempts": 0,
+                    "codeUsedAt": None,
                 }},
                 upsert=True,
             )
         except PyMongoError as error:
             raise PersistenceUnavailableError("E-mail verification is unavailable.") from error
         # The fragment never reaches a server: not in access logs, not in Referer headers.
-        return PendingVerificationEmail(user_id=user_id, link=f"{self._settings.web_origin}/verify-email#token={token}")
+        return PendingVerificationEmail(
+            user_id=user_id, link=f"{self._settings.web_origin}/verify-email#token={token}", code=code,
+        )
 
     def _now(self) -> datetime:
         return _aware(self._clock()).astimezone(UTC)

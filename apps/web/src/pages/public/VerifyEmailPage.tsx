@@ -1,7 +1,13 @@
 import React from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { IconMail, IconMailCheck } from "@tabler/icons-react";
-import { confirmEmailVerification, resendEmailVerification, takeVerificationTokenFromLocation } from "../../api/emailVerification.ts";
+import {
+  RESEND_COOLDOWN_SECONDS,
+  confirmEmailCode,
+  confirmEmailVerification,
+  resendEmailVerification,
+  takeVerificationTokenFromLocation,
+} from "../../api/emailVerification.ts";
 import { BrandMark } from "../../components/ssi/BrandMark.tsx";
 import { Alert } from "../../components/ui/Alert.tsx";
 import { Button } from "../../components/ui/Button.tsx";
@@ -23,32 +29,65 @@ const Shell: React.FC<{ title: string; children: React.ReactNode }> = ({ title, 
   </div>
 );
 
-/** Asks for a new link. The answer is the same whether or not the address has an account that needs one. */
-const ResendForm: React.FC = () => {
-  const [email, setEmail] = React.useState("");
+/**
+ * The main way to confirm: the 6-digit code from the e-mail. The address comes from router state when the user
+ * arrives from sign-up or sign-in, never from the URL. Asking for a new code waits a minute, as the server does.
+ */
+const CodeForm: React.FC<{ initialEmail: string; onConfirmed: () => void }> = ({ initialEmail, onConfirmed }) => {
+  const [email, setEmail] = React.useState(initialEmail);
+  const [code, setCode] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const [answer, setAnswer] = React.useState<string | null>(null);
+  const [notice, setNotice] = React.useState<string | null>(null);
+  const [wait, setWait] = React.useState(initialEmail ? RESEND_COOLDOWN_SECONDS : 0);
 
+  React.useEffect(() => {
+    if (wait <= 0) return undefined;
+    const timer = window.setTimeout(() => setWait((value) => value - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [wait]);
+
+  const digits = code.replace(/\s/g, "");
   const onSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!email.includes("@") || !/^[0-9]{6}$/.test(digits)) {
+      setError("Enter your e-mail address and the 6-digit code from the e-mail.");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      setAnswer(await resendEmailVerification(email));
+      await confirmEmailCode(email, digits);
+      onConfirmed();
     } catch (cause) {
-      setError(describeError(cause));
+      setError(isApiError(cause) && cause.code === "EMAIL_VERIFICATION_LINK_INVALID"
+        ? "This code is wrong, expired (after 15 minutes), already used, or replaced by a newer e-mail. After 5 wrong tries the code stops working: ask for a new one."
+        : describeError(cause));
     } finally {
       setBusy(false);
     }
   };
+  const onResend = async () => {
+    setError(null);
+    try {
+      setNotice(await resendEmailVerification(email));
+      setCode("");
+      setWait(RESEND_COOLDOWN_SECONDS);
+    } catch (cause) {
+      setError(describeError(cause));
+    }
+  };
 
-  if (answer) return <Alert tone="info" live="polite" title="Check your inbox">{answer}</Alert>;
   return (
-    <form onSubmit={onSubmit} noValidate aria-label="Ask for a new confirmation link">
+    <form onSubmit={onSubmit} noValidate aria-label="Confirm with the code from the e-mail">
       <TextField label="E-mail address" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-      {error && <Alert tone="danger" live="assertive" title="Request not sent" className="mb-3">{error}</Alert>}
-      <Button type="submit" block variant="secondary" loading={busy} disabled={!email.includes("@")} icon={<IconMail aria-hidden="true" />}>Send a new link</Button>
+      <TextField label="6-digit code" inputMode="numeric" autoComplete="one-time-code" maxLength={7} value={code} onChange={(e) => setCode(e.target.value)} required hint="The code works once, for 15 minutes. It confirms your mailbox only; you still sign in with your password." />
+      {error && <Alert tone="danger" live="assertive" title="Address not confirmed" className="mb-3">{error}</Alert>}
+      {notice && <Alert tone="info" live="polite" title="Check your inbox" className="mb-3">{notice}</Alert>}
+      <Button type="submit" block loading={busy} icon={<IconMailCheck aria-hidden="true" />}>Confirm my address</Button>
+      <Button type="button" block variant="secondary" className="mt-2" disabled={wait > 0 || !email.includes("@")} onClick={onResend} icon={<IconMail aria-hidden="true" />}>
+        {wait > 0 ? `Send a new code (in ${wait} s)` : "Send a new code"}
+      </Button>
     </form>
   );
 };
@@ -64,6 +103,8 @@ export const VerifyEmailPage: React.FC = () => {
   const [error, setError] = React.useState<string | null>(null);
   const [linkInvalid, setLinkInvalid] = React.useState(false);
   const [done, setDone] = React.useState(false);
+  const routed = useLocation().state as { email?: unknown } | null;
+  const initialEmail = typeof routed?.email === "string" ? routed.email : "";
 
   React.useEffect(() => {
     document.title = "Confirm your e-mail address · Secure SSI Platform";
@@ -95,15 +136,22 @@ export const VerifyEmailPage: React.FC = () => {
       </Shell>
     );
   }
-  if (!token || linkInvalid) {
+  if (linkInvalid) {
     return (
       <Shell title="Confirm your e-mail address">
-        <Alert tone="warning" live="polite" title={linkInvalid ? "This link no longer works" : "This link is incomplete"} className="mb-3">
-          {linkInvalid
-            ? "It was already used, has expired, or a newer link replaced it. If you already confirmed, just sign in. Otherwise ask for a new link."
-            : "Open the link from the e-mail again, or ask for a new one."}
+        <Alert tone="warning" live="polite" title="This link no longer works" className="mb-3">
+          It was already used, has expired, or a newer e-mail replaced it. If you already confirmed, just sign in.
+          Otherwise enter the code from the latest e-mail, or ask for a new one.
         </Alert>
-        <ResendForm />
+        <CodeForm initialEmail={initialEmail} onConfirmed={() => setDone(true)} />
+      </Shell>
+    );
+  }
+  if (!token) {
+    return (
+      <Shell title="Confirm your e-mail address">
+        <p className="text-secondary">We sent a 6-digit code and a link to your address. Enter the code, or open the link.</p>
+        <CodeForm initialEmail={initialEmail} onConfirmed={() => setDone(true)} />
       </Shell>
     );
   }

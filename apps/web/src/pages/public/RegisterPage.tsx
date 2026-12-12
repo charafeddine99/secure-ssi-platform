@@ -1,5 +1,6 @@
 import React from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { getEmailVerificationPolicy } from "../../api/emailVerification.ts";
 import { getSignUpDocuments, registerAccount, type RegistrationRole, type SignUpDocument } from "../../api/registration.ts";
 import { BrandMark } from "../../components/ssi/BrandMark.tsx";
 import { Alert } from "../../components/ui/Alert.tsx";
@@ -46,6 +47,8 @@ export const RegisterPage: React.FC = () => {
   const [termsAccepted, setTermsAccepted] = React.useState(false);
   const [documents, setDocuments] = React.useState<SignUpDocument[] | null>(null);
   const [documentsError, setDocumentsError] = React.useState<string | null>(null);
+  const [mustConfirm, setMustConfirm] = React.useState(false);
+  const [registeredEmail, setRegisteredEmail] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [done, setDone] = React.useState<string | null>(null);
@@ -68,6 +71,9 @@ export const RegisterPage: React.FC = () => {
     if (role !== "holder") return;
     getSignUpDocuments().then(setDocuments).catch((cause: unknown) => setDocumentsError(describeError(cause)));
   }, [role]);
+  React.useEffect(() => {
+    getEmailVerificationPolicy().then((policy) => setMustConfirm(policy.required)).catch(() => setMustConfirm(false));
+  }, []);
   const versionOf = (kind: SignUpDocument["kind"]) => documents?.find((item) => item.kind === kind)?.version;
   const drafts = documents?.some((item) => item.status === "PLACEHOLDER") ?? false;
 
@@ -94,6 +100,7 @@ export const RegisterPage: React.FC = () => {
           acceptedTerms: termsAccepted,
         } : {}),
       }));
+      setRegisteredEmail(email.trim());
       setPassword("");
       setConfirmation("");
     } catch (cause) {
@@ -116,7 +123,14 @@ export const RegisterPage: React.FC = () => {
                 <Alert tone="success" live="polite" title="Request received" className="mb-3">
                   {done} If you already had an account with this address, use your existing password or reset it from the sign-in page.
                 </Alert>
-                <Link className="btn btn-primary w-100" to="/login">Go to sign in</Link>
+                {mustConfirm ? (
+                  <>
+                    <Link className="btn btn-primary w-100" to="/verify-email" state={{ email: registeredEmail }}>Enter the code from the e-mail</Link>
+                    <Link className="btn btn-link w-100 mt-2" to="/login">Go to sign in</Link>
+                  </>
+                ) : (
+                  <Link className="btn btn-primary w-100" to="/login">Go to sign in</Link>
+                )}
               </>
             ) : (
               <form onSubmit={onSubmit} noValidate>
