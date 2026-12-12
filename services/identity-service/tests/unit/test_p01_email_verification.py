@@ -32,6 +32,7 @@ from app.domain.exceptions import (
     EmailVerificationTokenInvalidError,
     EmailVerificationUnavailableError,
 )
+from app.domain.legal_documents import PRIVACY_NOTICE, TERMS_OF_USE
 from app.domain.persistence import DuplicateEntityError, PersistedUser
 from app.infrastructure.auth.login_throttle import LoginThrottle, LoginThrottleSettings
 from app.infrastructure.email.senders import MemoryEmailSender
@@ -98,7 +99,9 @@ class World:
 
     def register(self, email: str = "new.person@example.test", role: str = "holder"):
         return register_account(
-            RegisterRequest(email=email, display_name="New Person", password=PASSWORD, role=role),
+            RegisterRequest(email=email, display_name="New Person", password=PASSWORD, role=role,
+                            privacy_notice_version=PRIVACY_NOTICE.version, terms_version=TERMS_OF_USE.version,
+                            accepted_terms=True),
             settings=SimpleNamespace(environment="development", user_provider="mongodb"),
             users=self.users, hasher=Hasher(), manager=SimpleNamespace(database=self.database),
             audit_events=self.audit, verification=self.service, notifier=self.notifier, dispatcher=InlineDispatcher(),

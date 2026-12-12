@@ -1,6 +1,6 @@
 import React from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { registerAccount, type RegistrationRole } from "../../api/registration.ts";
+import { getSignUpDocuments, registerAccount, type RegistrationRole, type SignUpDocument } from "../../api/registration.ts";
 import { BrandMark } from "../../components/ssi/BrandMark.tsx";
 import { Alert } from "../../components/ui/Alert.tsx";
 import { Button } from "../../components/ui/Button.tsx";
@@ -41,6 +41,11 @@ export const RegisterPage: React.FC = () => {
   const [password, setPassword] = React.useState("");
   const [confirmation, setConfirmation] = React.useState("");
   const [showPassword, setShowPassword] = React.useState(false);
+  // The KVKK notice is read (acknowledged), the terms are accepted: two separate boxes, two separate records.
+  const [noticeRead, setNoticeRead] = React.useState(false);
+  const [termsAccepted, setTermsAccepted] = React.useState(false);
+  const [documents, setDocuments] = React.useState<SignUpDocument[] | null>(null);
+  const [documentsError, setDocumentsError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [done, setDone] = React.useState<string | null>(null);
@@ -52,17 +57,29 @@ export const RegisterPage: React.FC = () => {
     email: emailProblem(email),
     password: passwordProblem(password, email),
     confirmation: confirmationProblem(password, confirmation),
+    notice: role === "holder" && !noticeRead ? "Confirm that you have read the privacy notice." : null,
+    terms: role === "holder" && !termsAccepted ? "Accept the terms of use to create an account." : null,
   };
   const invalid = Object.values(problems).some(Boolean);
   const strength = STRENGTH[passwordStrength(password, email)];
 
   React.useEffect(() => { document.title = "Create account · Secure SSI Platform"; }, []);
+  React.useEffect(() => {
+    if (role !== "holder") return;
+    getSignUpDocuments().then(setDocuments).catch((cause: unknown) => setDocumentsError(describeError(cause)));
+  }, [role]);
+  const versionOf = (kind: SignUpDocument["kind"]) => documents?.find((item) => item.kind === kind)?.version;
+  const drafts = documents?.some((item) => item.status === "PLACEHOLDER") ?? false;
 
   const onSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setTried(true);
     setError(null);
     if (invalid) return;
+    if (role === "holder" && !documents) {
+      setError(documentsError ?? "The privacy notice and terms could not be loaded. Reload the page.");
+      return;
+    }
     setBusy(true);
     try {
       setDone(await registerAccount({
@@ -71,6 +88,11 @@ export const RegisterPage: React.FC = () => {
         password,
         role,
         ...(role === "admin" ? { invitationCode } : {}),
+        ...(role === "holder" ? {
+          privacyNoticeVersion: versionOf("privacy-notice"),
+          termsVersion: versionOf("terms-of-use"),
+          acceptedTerms: termsAccepted,
+        } : {}),
       }));
       setPassword("");
       setConfirmation("");
@@ -142,6 +164,27 @@ export const RegisterPage: React.FC = () => {
                   <input className="form-check-input" type="checkbox" checked={showPassword} onChange={(e) => setShowPassword(e.target.checked)} />
                   <span className="form-check-label">Show the password</span>
                 </label>
+                {role === "holder" && (
+                  <fieldset className="mb-3">
+                    <legend className="form-label">Privacy notice and terms</legend>
+                    {drafts && <p className="text-warning small mb-2">Both texts are drafts awaiting legal review.</p>}
+                    <label className="form-check">
+                      <input className={`form-check-input${tried && problems.notice ? " is-invalid" : ""}`} type="checkbox" checked={noticeRead} onChange={(e) => setNoticeRead(e.target.checked)} />
+                      <span className="form-check-label">
+                        I have read the <Link to="/legal/privacy-notice" target="_blank" rel="noopener">privacy notice (KVKK aydınlatma metni)</Link>.
+                      </span>
+                      {tried && problems.notice && <div className="invalid-feedback d-block">{problems.notice}</div>}
+                    </label>
+                    <label className="form-check">
+                      <input className={`form-check-input${tried && problems.terms ? " is-invalid" : ""}`} type="checkbox" checked={termsAccepted} onChange={(e) => setTermsAccepted(e.target.checked)} />
+                      <span className="form-check-label">
+                        I accept the <Link to="/legal/terms-of-use" target="_blank" rel="noopener">terms of use</Link>.
+                      </span>
+                      {tried && problems.terms && <div className="invalid-feedback d-block">{problems.terms}</div>}
+                    </label>
+                    <small className="form-hint">Sign-up asks for no consent to marketing or to other uses of your data.</small>
+                  </fieldset>
+                )}
                 <div className="form-footer">
                   <Button type="submit" block loading={busy}>
                     Create account

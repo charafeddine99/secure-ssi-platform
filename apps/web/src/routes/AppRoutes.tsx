@@ -13,6 +13,7 @@ const EcosystemPage = lazy(() => import("../pages/public/EcosystemPage.tsx"), "E
 const ArchitectureDocsPage = lazy(() => import("../pages/public/ArchitectureDocsPage.tsx"), "ArchitectureDocsPage");
 const LoginPage = lazy(() => import("../pages/public/LoginPage.tsx"), "LoginPage");
 const NotFoundPage = lazy(() => import("../pages/public/NotFoundPage.tsx"), "NotFoundPage");
+const LegalDocumentPage = lazy(() => import("../pages/public/LegalDocumentPage.tsx"), "LegalDocumentPage") as unknown as React.FC<{ kind: "privacy-notice" | "terms-of-use" }>;
 const OrganizationsPage = lazy(() => import("../pages/OrganizationsPage.tsx"), "OrganizationsPage");
 const TrustReviewPage = lazy(() => import("../pages/admin/TrustReviewPage.tsx"), "TrustReviewPage");
 
@@ -78,6 +79,8 @@ export const AppRoutes: React.FC = () => (
       <Route path="forgot-password" element={<ForgotPasswordPage />} />
       <Route path="reset-password" element={<ResetPasswordPage />} />
       <Route path="verify-email" element={<VerifyEmailPage />} />
+      <Route path="legal/privacy-notice" element={<LegalDocumentPage kind="privacy-notice" />} />
+      <Route path="legal/terms-of-use" element={<LegalDocumentPage kind="terms-of-use" />} />
 
       <Route element={<RoleGuard><AppShell /></RoleGuard>}>
         <Route path="account/security" element={<AccountSecurityPage />} />

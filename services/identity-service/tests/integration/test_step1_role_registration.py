@@ -32,6 +32,7 @@ from app.api.v1.dependencies import (
 from app.api.v1.registration import INVITATIONS_COLLECTION
 from app.application.services.security_notifications import InlineDispatcher
 from app.config.organization_authorization_settings import organization_authorization_enforced
+from app.domain.legal_documents import PRIVACY_NOTICE, TERMS_OF_USE
 from app.domain.permissions import Role
 from app.main import app
 from tests.integration import test_organization_issuer_routes as issuing
@@ -62,7 +63,9 @@ class SignUp:
         self.client = TestClient(app, raise_server_exceptions=False)
 
     def post(self, email: str, role: str, **extra: str):  # noqa: ANN201
-        body = {"email": email, "displayName": "New Person", "password": PASSWORD, "role": role, **extra}
+        body = {"email": email, "displayName": "New Person", "password": PASSWORD, "role": role,
+                "privacyNoticeVersion": PRIVACY_NOTICE.version, "termsVersion": TERMS_OF_USE.version,
+                "acceptedTerms": True, **extra}
         return self.client.post(REGISTER, json=body)
 
     def account(self, email: str):  # noqa: ANN201
@@ -108,7 +111,8 @@ def test_holder_sign_up_creates_a_personal_account(signup: SignUp) -> None:
 
 
 def test_sign_up_without_a_role_is_a_holder(signup: SignUp) -> None:
-    body = {"email": "plain@example.test", "displayName": "Plain Person", "password": PASSWORD}
+    body = {"email": "plain@example.test", "displayName": "Plain Person", "password": PASSWORD,
+            "privacyNoticeVersion": PRIVACY_NOTICE.version, "termsVersion": TERMS_OF_USE.version, "acceptedTerms": True}
     assert signup.client.post(REGISTER, json=body).status_code == 202
     assert signup.account("plain@example.test").roles == (Role.HOLDER,)
 

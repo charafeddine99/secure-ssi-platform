@@ -40,6 +40,13 @@ from app.config.environment_policy import is_production_like
 from app.domain.auth import AuthenticatedPrincipal
 from app.domain.display_name_policy import display_name_problem, normalized_display_name
 from app.domain.exceptions import EmailVerificationUnavailableError
+from app.domain.legal_documents import (
+    ACCOUNT_AGREEMENTS_COLLECTION,
+    PRIVACY_NOTICE,
+    SIGN_UP_DOCUMENTS,
+    TERMS_OF_USE,
+    agreement_problem,
+)
 from app.domain.password_policy import MAXIMUM_LENGTH, password_problem
 from app.domain.permissions import Permission, Role
 from app.domain.persistence import AuditEvent, AuditEventType, DuplicateEntityError, PersistedUser
@@ -73,6 +80,20 @@ class RegisterRequest(ApiModel):
     # request can reach account creation with it.
     role: Literal["holder", "admin"] = "holder"
     invitation_code: str | None = Field(default=None, min_length=16, max_length=200)
+    # Holder sign-up: the versions of the privacy notice (read) and the terms (accepted) the person was shown.
+    privacy_notice_version: str | None = Field(default=None, max_length=64)
+    terms_version: str | None = Field(default=None, max_length=64)
+    accepted_terms: bool = False
+
+
+class SignUpDocument(ApiModel):
+    kind: str
+    version: str
+    status: str
+
+
+class SignUpDocuments(ApiModel):
+    documents: list[SignUpDocument]
 
 
 class RegisterResponse(ApiModel):
@@ -132,6 +153,27 @@ def _audit(
         _LOGGER.warning("Account audit event was not written (%s)", type(error).__name__)
 
 
+def _record_agreements(database: Any, user_id: str) -> None:
+    """The notice read and the terms accepted, each with its own version and time; consents stay separate."""
+    now = datetime.now(UTC)
+    database[ACCOUNT_AGREEMENTS_COLLECTION].insert_one({
+        "_id": user_id,
+        "privacyNotice": {"version": PRIVACY_NOTICE.version, "status": PRIVACY_NOTICE.status, "acknowledgedAt": now},
+        "termsOfUse": {"version": TERMS_OF_USE.version, "status": TERMS_OF_USE.status, "acceptedAt": now},
+        # Explicit consents (açık rıza) are per purpose and optional; sign-up asks for none.
+        "explicitConsents": [],
+    })
+
+
+@router.get("/auth/sign-up-documents", response_model=SignUpDocuments)
+def sign_up_documents() -> SignUpDocuments:
+    """The current notice and terms versions; PLACEHOLDER until legal review."""
+    return SignUpDocuments(documents=[
+        SignUpDocument(kind=document.kind, version=document.version, status=document.status)
+        for document in SIGN_UP_DOCUMENTS
+    ])
+
+
 @router.post("/auth/register", response_model=RegisterResponse, status_code=status.HTTP_202_ACCEPTED)
 def register_account(
     payload: RegisterRequest,
@@ -150,6 +192,12 @@ def register_account(
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail="Registration is closed.")
     email = payload.email.strip().casefold()
     problem = display_name_problem(payload.display_name) or password_problem(payload.password, username=email)
+    if not problem and payload.role == "holder":
+        problem = agreement_problem(
+            privacy_notice_version=payload.privacy_notice_version,
+            terms_version=payload.terms_version,
+            accepted_terms=payload.accepted_terms,
+        )
     if problem:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=problem)
     # Fail closed: when addresses must be confirmed but no link can be sent, create no account at all.
@@ -184,6 +232,8 @@ def register_account(
         users.add(user)
     except DuplicateEntityError:
         return response
+    if payload.role == "holder":
+        _record_agreements(database, user.id)
     _audit(audit_events, AuditEventType.ACCOUNT_REGISTERED, user.id, user.id)
     if verification.required:
         pending = verification.start(user)

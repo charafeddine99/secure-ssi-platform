@@ -11,6 +11,19 @@ export interface RegistrationInput {
   password: string;
   role: RegistrationRole;
   invitationCode?: string;
+  /** Holder sign-up: the notice version read and the terms version accepted (see getSignUpDocuments). */
+  privacyNoticeVersion?: string;
+  termsVersion?: string;
+  acceptedTerms?: boolean;
+}
+
+export interface SignUpDocument { kind: "privacy-notice" | "terms-of-use"; version: string; status: "PLACEHOLDER" | "APPROVED" }
+
+/** The current privacy notice and terms versions; PLACEHOLDER until legal review. */
+export async function getSignUpDocuments(): Promise<SignUpDocument[]> {
+  const body = await apiRequest<{ documents?: unknown }>("/api/v1/identity/auth/sign-up-documents", { auth: "none" });
+  assertShape(Array.isArray(body?.documents), "sign-up documents");
+  return body.documents as SignUpDocument[];
 }
 
 export async function registerAccount(input: RegistrationInput): Promise<string> {
