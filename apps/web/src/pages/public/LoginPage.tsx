@@ -11,6 +11,7 @@ import { useAuth } from "../../context/AuthContext.ts";
 import { roleHomePath } from "../../routes/navigation.ts";
 import { useAppearance, useArtArea } from "../../theme/appearance.ts";
 import { ModeToggle } from "../../theme/ModeToggle.tsx";
+import { VideoToggle } from "../../theme/VideoToggle.tsx";
 
 const POINTS = ["W3C Verifiable Credentials 2.0", "OpenID4VCI and OpenID4VP", "Every verification check shown separately"];
 
@@ -75,6 +76,7 @@ export const LoginPage: React.FC = () => {
             <div className="mb-5 d-flex align-items-center justify-content-between">
               <BrandMark />
               <div className="d-flex gap-1">
+                <VideoToggle className="btn-ghost-secondary" />
                 <ModeToggle className="btn-ghost-secondary" />
                 <button type="button" className="btn btn-ghost-secondary btn-icon" aria-label="Appearance" onClick={() => setPanelOpen(true)}>
                   <IconPalette size={20} aria-hidden="true" />

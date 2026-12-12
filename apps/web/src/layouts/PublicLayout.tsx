@@ -7,6 +7,7 @@ import { useAuth } from "../context/AuthContext.ts";
 import { roleHomePath } from "../routes/navigation.ts";
 import { useAppearance, useArtArea } from "../theme/appearance.ts";
 import { ModeToggle } from "../theme/ModeToggle.tsx";
+import { VideoToggle } from "../theme/VideoToggle.tsx";
 
 /** Tabler horizontal layout: top navbar, page-wrapper, transparent footer. */
 export const PublicLayout: React.FC = () => {
@@ -36,6 +37,7 @@ export const PublicLayout: React.FC = () => {
             <BrandMark inverse={appearance.mode === "dark"} />
           </div>
           <div className="navbar-nav flex-row align-items-center gap-2 order-md-last">
+            <VideoToggle className="btn-ghost-secondary" />
             <ModeToggle className="btn-ghost-secondary" />
             <button type="button" className="btn btn-ghost-secondary btn-icon" aria-label="Appearance" onClick={() => setPanelOpen(true)}>
               <IconPalette size={20} aria-hidden="true" />
