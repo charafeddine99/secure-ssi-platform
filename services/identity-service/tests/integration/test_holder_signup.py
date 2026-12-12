@@ -404,3 +404,93 @@ def test_resume_and_revoke_need_a_fresh_factor_and_suspend_does_not() -> None:
             assert not any(action == "wallet.key.suspend" for action, _ in strict.actions)
     finally:
         app.dependency_overrides.clear()
+
+
+# --- step 6: removing never-confirmed sign-ups after 7 days; report on existing accounts ------------------
+
+def _seeded_database():  # noqa: ANN202
+    from datetime import UTC, datetime
+
+    from app.infrastructure.persistence.memory_db import MemoryDatabase
+
+    now = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+    database = MemoryDatabase()
+
+    def account(account_id: str, *, roles=("holder",), state=None, deleted=False, wallet=False) -> None:  # noqa: ANN001
+        database["users"].insert_one({"_id": account_id, "username": f"{account_id}@example.test",
+                                      "roles": list(roles), "deletedAt": now if deleted else None})
+        if state is not None:
+            database["email_verification_state"].insert_one({"_id": account_id, **state})
+            database["email_verification_tokens"].insert_one({"_id": account_id, "tokenHash": "h-" + account_id})
+            database[ACCOUNT_AGREEMENTS_COLLECTION].insert_one({"_id": account_id})
+        if wallet:
+            database["holder_wallets"].insert_one({"_id": "w-" + account_id, "ownerUserId": account_id})
+
+    old, recent = now - timedelta(days=8), now - timedelta(days=6)
+    account("stale", state={"required": True, "verifiedAt": None, "createdAt": old})
+    account("recent", state={"required": True, "verifiedAt": None, "createdAt": recent})
+    account("confirmed", state={"required": True, "verifiedAt": old, "createdAt": old})
+    account("legacy")  # no verification record at all
+    account("staff", roles=("admin",), state={"required": True, "verifiedAt": None, "createdAt": old})
+    account("walleted", state={"required": True, "verifiedAt": None, "createdAt": old}, wallet=True)
+    account("deleted", state={"required": True, "verifiedAt": None, "createdAt": old}, deleted=True)
+    return database, now
+
+
+def test_only_week_old_unconfirmed_walletless_holder_sign_ups_are_planned() -> None:
+    from copy import deepcopy
+
+    from app.application.services import unconfirmed_account_cleanup as cleanup
+
+    database, now = _seeded_database()
+    before = {name: deepcopy(database[name].documents) for name in ("users", "email_verification_state")}
+    assert [c.account_id for c in cleanup.plan(database, now)] == ["stale"]
+    assert {name: database[name].documents for name in before} == before  # the plan writes nothing
+
+
+def test_purge_removes_only_the_planned_account_with_its_records_and_audits_it() -> None:
+    from app.application.services import unconfirmed_account_cleanup as cleanup
+
+    database, now = _seeded_database()
+    audited: list[str] = []
+    assert cleanup.purge(database, now, record_removal=audited.append) == ["stale"] == audited
+    assert database["users"].find_one({"_id": "stale"}) is None
+    for name in ("email_verification_state", "email_verification_tokens", ACCOUNT_AGREEMENTS_COLLECTION):
+        assert database[name].find_one({"_id": "stale"}) is None
+    for kept in ("recent", "confirmed", "legacy", "staff", "walleted", "deleted"):
+        assert database["users"].find_one({"_id": kept}) is not None, kept
+
+
+def test_an_address_confirmed_during_the_purge_keeps_its_account() -> None:
+    from app.application.services import unconfirmed_account_cleanup as cleanup
+
+    database, now = _seeded_database()
+    tokens = database["email_verification_tokens"]
+    original = tokens.delete_one
+
+    def confirm_meanwhile(filters):  # noqa: ANN001, ANN202
+        database["email_verification_state"].update_one({"_id": "stale"}, {"$set": {"verifiedAt": now}})
+        return original(filters)
+
+    tokens.delete_one = confirm_meanwhile
+    assert cleanup.purge(database, now, record_removal=lambda _: None) == []
+    assert database["users"].find_one({"_id": "stale"}) is not None
+
+
+def test_the_report_never_marks_accounts_without_evidence_as_confirmed(capsys: pytest.CaptureFixture) -> None:
+    from app.tools.email_verification_report import build_report
+
+    database, _ = _seeded_database()
+    report = build_report(database, include_ids=True)
+    assert report["totals"] == {"CONFIRMED": 1, "PENDING": 4, "NO_EVIDENCE": 1}
+    assert report["accountIds"]["NO_EVIDENCE"] == ["legacy"]
+    assert report["deletedAccountsSkipped"] == 1
+    assert "@" not in json.dumps(report, default=str)  # no addresses in the output
+
+
+def test_the_apply_switch_refuses_a_mismatched_database_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.tools.unconfirmed_accounts import main
+
+    monkeypatch.setenv("IDENTITY_MONGO_DATABASE", "secure_identity")
+    monkeypatch.delenv("IDENTITY_MONGO_URI", raising=False)
+    assert main(["--apply", "--database", "something_else"]) == 2

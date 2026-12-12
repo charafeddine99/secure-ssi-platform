@@ -57,6 +57,7 @@ EVENT_MAP = {
     "TRUST_RECORD_REVOKED": "trust.changed",
     "USER_ISSUER_SCOPE_UPDATED": "admin.scope_changed",
     "ACCOUNT_REGISTERED": "account.registered",
+    "ACCOUNT_UNCONFIRMED_REMOVED": "account.unconfirmed_removed",
     "ONBOARDING_REQUESTED": "onboarding.requested",
     "ONBOARDING_APPROVED": "onboarding.approved",
     "ONBOARDING_REJECTED": "onboarding.rejected",

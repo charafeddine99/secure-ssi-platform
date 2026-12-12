@@ -98,6 +98,7 @@ EVENT_TYPES: dict[str, EventType] = {
         admin__invited=("SUCCESS", "MEDIUM"),
         admin__invitation_approved=("SUCCESS", "MEDIUM"),
         account__registered=("SUCCESS", "INFO"),
+    account__unconfirmed_removed=("SUCCESS", "INFO"),
         onboarding__requested=("SUCCESS", "INFO"),
         onboarding__approved=("SUCCESS", "MEDIUM"),
         onboarding__rejected=("SUCCESS", "INFO"),
