@@ -12,6 +12,7 @@ from app.api.v1.dependencies import (
     get_audit_event_repository,
     get_authentication_service,
     get_current_principal,
+    get_email_verification_service,
     get_notification_dispatcher,
     get_oid4vci_service,
     get_password_hasher,
@@ -42,7 +43,9 @@ from app.application.services.step_up_service import (
     StepUpRequiredError,
     StepUpService,
 )
+from app.application.services.email_verification_service import EmailVerificationService
 from app.application.services.webauthn_service import WebAuthnService
+from app.domain.account_levels import NOT_A_STANDARD, account_level, email_status_from
 from app.domain.auth import AuthenticatedPrincipal
 from app.domain.exceptions import InvalidCredentialsError
 from app.domain.password_policy import password_problem
@@ -190,6 +193,35 @@ def change_password(
     record_account_security_event(audit_events, AuditEventType.PASSWORD_CHANGED, principal.id)
     dispatcher.submit(notifier.notify, principal.id, NoticeKind.PASSWORD_CHANGED)
     return Response(status_code=204)
+
+
+class AccountLevelResponse(ApiModel):
+    level: int
+    label: str
+    email_status: str
+    passkey: bool
+    authenticator_app: bool
+    identity_checked: bool
+    note: str
+
+
+@router.get("/auth/account-level", response_model=AccountLevelResponse)
+def my_account_level(
+    principal: AuthenticatedPrincipal = Depends(get_current_principal),
+    webauthn: WebAuthnService = Depends(get_webauthn_service),
+    step_up: StepUpService = Depends(get_step_up_service),
+    verification: EmailVerificationService = Depends(get_email_verification_service),
+) -> AccountLevelResponse:
+    """The caller's internal account level (0-2; 3 is not available). Not a NIST or eIDAS level."""
+    level = account_level(
+        email_status=email_status_from(verification.status(principal.id)),
+        passkey=webauthn.configured and webauthn.enrolled(principal.id),
+        authenticator_app=bool(step_up.status(principal.id)["enrolled"]),
+    )
+    return AccountLevelResponse(
+        level=level.level, label=level.label, email_status=level.email_status, passkey=level.passkey,
+        authenticator_app=level.authenticator_app, identity_checked=level.identity_checked, note=NOT_A_STANDARD,
+    )
 
 
 @router.get("/auth/webauthn", response_model=SecurityKeyStatusResponse)

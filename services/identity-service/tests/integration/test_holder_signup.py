@@ -494,3 +494,42 @@ def test_the_apply_switch_refuses_a_mismatched_database_name(monkeypatch: pytest
     monkeypatch.setenv("IDENTITY_MONGO_DATABASE", "secure_identity")
     monkeypatch.delenv("IDENTITY_MONGO_URI", raising=False)
     assert main(["--apply", "--database", "something_else"]) == 2
+
+
+# --- step 7: internal account levels ----------------------------------------------------------------------
+
+@pytest.mark.parametrize(("email", "passkey", "app", "level"), [
+    ("PENDING", False, False, 0),
+    ("NO_EVIDENCE", True, True, 0),  # no confirmation on record: never counted as confirmed
+    ("CONFIRMED", False, False, 1),
+    ("CONFIRMED", False, True, 2),
+    ("CONFIRMED", True, False, 2),
+])
+def test_levels_follow_the_evidence_only(email: str, passkey: bool, app: bool, level: int) -> None:
+    from app.domain.account_levels import account_level
+
+    result = account_level(email_status=email, passkey=passkey, authenticator_app=app)
+    assert result.level == level and result.identity_checked is False
+
+
+def test_only_a_recorded_confirmation_maps_to_confirmed() -> None:
+    from app.domain.account_levels import email_status_from
+
+    assert email_status_from("VERIFIED") == "CONFIRMED"
+    assert email_status_from("UNVERIFIED") == "PENDING"
+    assert email_status_from("NOT_REQUIRED") == email_status_from("UNKNOWN") == "NO_EVIDENCE"
+
+
+def test_the_level_route_says_it_is_not_a_standard_level() -> None:
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    from tests.integration.test_managed_key_api import _headers
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/api/v1/auth/account-level", headers=_headers(client, "holder"))
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["level"] in (0, 1, 2) and body["identityChecked"] is False
+        assert "not NIST IAL/AAL" in body["note"]
+        assert client.get("/api/v1/auth/account-level").status_code == 401
