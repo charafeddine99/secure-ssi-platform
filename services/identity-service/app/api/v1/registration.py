@@ -38,6 +38,7 @@ from app.application.services.security_notifications import NoticeKind, Security
 from app.application.services.step_up_service import StepUpService
 from app.config.environment_policy import is_production_like
 from app.domain.auth import AuthenticatedPrincipal
+from app.domain.display_name_policy import display_name_problem, normalized_display_name
 from app.domain.exceptions import EmailVerificationUnavailableError
 from app.domain.password_policy import MAXIMUM_LENGTH, password_problem
 from app.domain.permissions import Permission, Role
@@ -65,7 +66,8 @@ _CONFIRM_MESSAGES = {
 
 class RegisterRequest(ApiModel):
     email: str = Field(pattern=_EMAIL, max_length=254)
-    display_name: str = Field(min_length=2, max_length=200)
+    # Checked by display_name_problem after trimming; the schema only bounds the raw size.
+    display_name: str = Field(min_length=1, max_length=400)
     password: str = Field(min_length=1, max_length=MAXIMUM_LENGTH)
     # Only these two. Any other value (issuer, verifier, a platform role, ...) is refused by the schema, so no
     # request can reach account creation with it.
@@ -147,7 +149,7 @@ def register_account(
     if payload.role != "admin" and not _self_registration_enabled(settings):
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail="Registration is closed.")
     email = payload.email.strip().casefold()
-    problem = password_problem(payload.password, username=email)
+    problem = display_name_problem(payload.display_name) or password_problem(payload.password, username=email)
     if problem:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=problem)
     # Fail closed: when addresses must be confirmed but no link can be sent, create no account at all.
@@ -175,7 +177,7 @@ def register_account(
     if users.get_by_username(email) is not None:
         return response
     user = PersistedUser(
-        id=new_object_id(), username=email, display_name=payload.display_name.strip(),
+        id=new_object_id(), username=email, display_name=normalized_display_name(payload.display_name),
         roles=(granted,), enabled=True, password_hash=password_hash,
     )
     try:

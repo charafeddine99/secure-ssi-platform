@@ -6,6 +6,25 @@ import { Alert } from "../../components/ui/Alert.tsx";
 import { Button } from "../../components/ui/Button.tsx";
 import { TextField } from "../../components/ui/Field.tsx";
 import { describeError } from "../../lib/http.ts";
+import {
+  NAME_MAX,
+  PASSWORD_MAX,
+  PASSWORD_MIN,
+  characterCount,
+  confirmationProblem,
+  emailProblem,
+  nameProblem,
+  passwordProblem,
+  passwordStrength,
+  type PasswordStrength,
+} from "../../lib/signupRules.ts";
+
+const STRENGTH: Record<PasswordStrength, { label: string; tone: string; width: number }> = {
+  "too-short": { label: "Too short", tone: "bg-danger", width: 25 },
+  refused: { label: "Not accepted", tone: "bg-danger", width: 25 },
+  acceptable: { label: "Long enough", tone: "bg-warning", width: 60 },
+  strong: { label: "Long", tone: "bg-success", width: 100 },
+};
 
 const ROLE_NOTES: Record<RegistrationRole, string> = {
   holder: "For people who keep credentials in a wallet. You can sign in straight away.",
@@ -20,17 +39,22 @@ export const RegisterPage: React.FC = () => {
   const [email, setEmail] = React.useState("");
   const [displayName, setDisplayName] = React.useState("");
   const [password, setPassword] = React.useState("");
+  const [confirmation, setConfirmation] = React.useState("");
+  const [showPassword, setShowPassword] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [done, setDone] = React.useState<string | null>(null);
   // Problems are shown after the first submit attempt, so the button always answers instead of staying grey.
   const [tried, setTried] = React.useState(false);
+  // The same rules as the server (lib/signupRules.ts); the server checks again.
   const problems = {
-    displayName: displayName.trim().length < 2 ? "Enter your full name (at least 2 characters)." : null,
-    email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? null : "Enter a valid e-mail address.",
-    password: password.length < 15 ? `Use at least 15 characters (${password.length}/15 so far).` : null,
+    displayName: nameProblem(displayName),
+    email: emailProblem(email),
+    password: passwordProblem(password, email),
+    confirmation: confirmationProblem(password, confirmation),
   };
-  const invalid = Boolean(problems.displayName || problems.email || problems.password);
+  const invalid = Object.values(problems).some(Boolean);
+  const strength = STRENGTH[passwordStrength(password, email)];
 
   React.useEffect(() => { document.title = "Create account · Secure SSI Platform"; }, []);
 
@@ -49,6 +73,7 @@ export const RegisterPage: React.FC = () => {
         ...(role === "admin" ? { invitationCode } : {}),
       }));
       setPassword("");
+      setConfirmation("");
     } catch (cause) {
       // Keep what was typed, so a refused password can be changed instead of typed again from scratch.
       setError(describeError(cause));
@@ -82,9 +107,41 @@ export const RegisterPage: React.FC = () => {
                     sign in afterwards and apply for it, or accept its invitation, on the Organizations page.
                   </p>
                 )}
-                <TextField label="Full name" autoComplete="name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} maxLength={200} required error={tried ? problems.displayName : null} />
+                <TextField label="Name" autoComplete="name" hint="The name your account shows. It is not checked against any register." value={displayName} onChange={(e) => setDisplayName(e.target.value)} maxLength={NAME_MAX * 2} required error={tried ? problems.displayName : null} />
                 <TextField label="E-mail address" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={254} required error={tried ? problems.email : null} />
-                <TextField label="Password" type="password" autoComplete="new-password" hint={`At least 15 characters, without your e-mail name or words like "password". A long phrase works well. ${password.length}/15`} value={password} onChange={(e) => setPassword(e.target.value)} required error={tried ? problems.password : null} />
+                <TextField
+                  label="Password"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  hint={`At least ${PASSWORD_MIN} characters. Spaces and any letters are allowed, and no symbols or digits are required: a long phrase works well. Avoid your e-mail name and words like "password". ${characterCount(password)}/${PASSWORD_MIN}`}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  maxLength={PASSWORD_MAX}
+                  required
+                  error={tried ? problems.password : null}
+                />
+                {password && (
+                  <div className="mb-3" aria-live="polite">
+                    <div className="progress progress-sm" role="presentation">
+                      <div className={`progress-bar ${strength.tone}`} style={{ width: `${strength.width}%` }} />
+                    </div>
+                    <small className="text-secondary">Length: {strength.label}</small>
+                  </div>
+                )}
+                <TextField
+                  label="Repeat the password"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  value={confirmation}
+                  onChange={(e) => setConfirmation(e.target.value)}
+                  maxLength={PASSWORD_MAX}
+                  required
+                  error={tried ? problems.confirmation : null}
+                />
+                <label className="form-check mb-3">
+                  <input className="form-check-input" type="checkbox" checked={showPassword} onChange={(e) => setShowPassword(e.target.checked)} />
+                  <span className="form-check-label">Show the password</span>
+                </label>
                 <div className="form-footer">
                   <Button type="submit" block loading={busy}>
                     Create account
