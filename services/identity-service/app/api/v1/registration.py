@@ -15,9 +15,10 @@ import os
 import secrets
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from types import SimpleNamespace
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Path, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Path, Response, status
 from pydantic import Field
 
 from app.api.v1.dependencies import (
@@ -28,18 +29,29 @@ from app.api.v1.dependencies import (
     get_notification_dispatcher,
     get_password_hasher,
     get_security_notifier,
+    get_sign_up_challenge_service,
+    get_sign_up_protection_settings,
     get_step_up_service,
     get_user_repository,
     require_permission,
 )
 from app.application.ports.repositories import AuditEventRepository, UserRepository
 from app.application.services.email_verification_service import EmailVerificationService
+from app.application.services.password_reset_service import PasswordResetService
 from app.application.services.security_notifications import NoticeKind, SecurityNotifier
+from app.application.services.sign_up_challenge_service import (
+    REGISTRATION_REQUESTS_COLLECTION,
+    SignUpChallengeService,
+)
 from app.application.services.step_up_service import StepUpService
 from app.config.environment_policy import is_production_like
 from app.domain.auth import AuthenticatedPrincipal
 from app.domain.display_name_policy import display_name_problem, normalized_display_name
-from app.domain.exceptions import EmailVerificationUnavailableError
+from app.domain.exceptions import (
+    EmailVerificationUnavailableError,
+    PasswordResetRateLimitedError,
+    RegistrationRateLimitedError,
+)
 from app.domain.legal_documents import (
     ACCOUNT_AGREEMENTS_COLLECTION,
     PRIVACY_NOTICE,
@@ -84,6 +96,11 @@ class RegisterRequest(ApiModel):
     privacy_notice_version: str | None = Field(default=None, max_length=64)
     terms_version: str | None = Field(default=None, max_length=64)
     accepted_terms: bool = False
+    # Holder sign-up: the solved proof-of-work (base64 JSON, ALTCHA format) from GET /auth/sign-up-challenge.
+    proof_of_work: str | None = Field(default=None, max_length=2048)
+    # A field people never see or fill in. Anything in it means an automated form filler: no account is made,
+    # and the answer is the same as for any other request.
+    website: str | None = Field(default=None, max_length=500)
 
 
 class SignUpDocument(ApiModel):
@@ -165,6 +182,34 @@ def _record_agreements(database: Any, user_id: str) -> None:
     })
 
 
+class _AddressCounter:
+    """The per-address window counter of password reset, applied to sign-up requests."""
+
+    def __init__(self, requests: Any, limit: int) -> None:
+        self._requests = requests
+        self._settings = SimpleNamespace(max_requests_per_hour=limit)
+
+    def _now(self) -> datetime:
+        return datetime.now(UTC)
+
+    def count(self, email: str) -> None:
+        key = "register:" + sha256(email.encode()).hexdigest()
+        try:
+            PasswordResetService._count_request(self, key)  # type: ignore[arg-type]
+        except PasswordResetRateLimitedError as limited:
+            raise RegistrationRateLimitedError(retry_after=limited.retry_after) from None
+
+
+@router.get("/auth/sign-up-challenge")
+def sign_up_challenge(
+    response: Response,
+    challenges: SignUpChallengeService = Depends(get_sign_up_challenge_service),
+) -> dict[str, Any]:
+    """A proof-of-work challenge for holder sign-up (ALTCHA format); stateless until a solution is used."""
+    response.headers["Cache-Control"] = "no-store"
+    return {"required": challenges.required, **challenges.issue()}
+
+
 @router.get("/auth/sign-up-documents", response_model=SignUpDocuments)
 def sign_up_documents() -> SignUpDocuments:
     """The current notice and terms versions; PLACEHOLDER until legal review."""
@@ -185,6 +230,8 @@ def register_account(
     verification: EmailVerificationService = Depends(get_email_verification_service),
     notifier: SecurityNotifier = Depends(get_security_notifier),
     dispatcher: Any = Depends(get_notification_dispatcher),
+    challenges: SignUpChallengeService = Depends(get_sign_up_challenge_service),
+    protection: Any = Depends(get_sign_up_protection_settings),
 ) -> RegisterResponse:
     if settings.user_provider != "mongodb":
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail="Registration needs the persistent account store.")
@@ -200,6 +247,16 @@ def register_account(
         )
     if problem:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=problem)
+    if payload.role == "holder":
+        if payload.website:
+            # Honeypot filled in: the usual answer, after the usual work, and nothing is created.
+            hasher.hash_password(payload.password)
+            return RegisterResponse(message=(_CONFIRM_MESSAGES if verification.required else _MESSAGES)["holder"])
+        # Extra layers on top of the gateway's per-IP limit: a solved proof-of-work, then a per-address limit.
+        challenges.verify(payload.proof_of_work)
+        _AddressCounter(
+            manager.database[REGISTRATION_REQUESTS_COLLECTION], protection.max_registrations_per_address_per_hour,
+        ).count(email)
     # Fail closed: when addresses must be confirmed but no link can be sent, create no account at all.
     if verification.required and not verification.available:
         raise EmailVerificationUnavailableError()

@@ -1,12 +1,13 @@
 import React from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { getEmailVerificationPolicy } from "../../api/emailVerification.ts";
-import { getSignUpDocuments, registerAccount, type RegistrationRole, type SignUpDocument } from "../../api/registration.ts";
+import { getSignUpChallenge, getSignUpDocuments, registerAccount, type RegistrationRole, type SignUpDocument } from "../../api/registration.ts";
 import { BrandMark } from "../../components/ssi/BrandMark.tsx";
 import { Alert } from "../../components/ui/Alert.tsx";
 import { Button } from "../../components/ui/Button.tsx";
 import { TextField } from "../../components/ui/Field.tsx";
 import { describeError } from "../../lib/http.ts";
+import { solveProofOfWork } from "../../lib/proofOfWork.ts";
 import {
   NAME_MAX,
   PASSWORD_MAX,
@@ -49,6 +50,9 @@ export const RegisterPage: React.FC = () => {
   const [documentsError, setDocumentsError] = React.useState<string | null>(null);
   const [mustConfirm, setMustConfirm] = React.useState(false);
   const [registeredEmail, setRegisteredEmail] = React.useState("");
+  const [checking, setChecking] = React.useState(false);
+  // Honeypot: hidden from people and assistive technology; form-filling scripts tend to fill it in.
+  const [website, setWebsite] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [done, setDone] = React.useState<string | null>(null);
@@ -88,6 +92,14 @@ export const RegisterPage: React.FC = () => {
     }
     setBusy(true);
     try {
+      let proofOfWork: string | undefined;
+      if (role === "holder") {
+        // A fresh challenge each time, solved here: a second or two of work, checked once by the server.
+        setChecking(true);
+        const challenge = await getSignUpChallenge();
+        proofOfWork = challenge.required ? await solveProofOfWork(challenge) : undefined;
+        setChecking(false);
+      }
       setDone(await registerAccount({
         email: email.trim(),
         displayName: displayName.trim(),
@@ -98,6 +110,8 @@ export const RegisterPage: React.FC = () => {
           privacyNoticeVersion: versionOf("privacy-notice"),
           termsVersion: versionOf("terms-of-use"),
           acceptedTerms: termsAccepted,
+          proofOfWork,
+          ...(website ? { website } : {}),
         } : {}),
       }));
       setRegisteredEmail(email.trim());
@@ -107,6 +121,7 @@ export const RegisterPage: React.FC = () => {
       // Keep what was typed, so a refused password can be changed instead of typed again from scratch.
       setError(describeError(cause));
     } finally {
+      setChecking(false);
       setBusy(false);
     }
   };
@@ -199,6 +214,11 @@ export const RegisterPage: React.FC = () => {
                     <small className="form-hint">Sign-up asks for no consent to marketing or to other uses of your data.</small>
                   </fieldset>
                 )}
+                <div style={{ position: "absolute", left: "-10000px", width: 1, height: 1, overflow: "hidden" }} aria-hidden="true">
+                  <label htmlFor="register-website">Website</label>
+                  <input id="register-website" name="website" type="text" tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} />
+                </div>
+                {checking && <p className="text-secondary small" role="status">Running a short automatic check against automated sign-ups…</p>}
                 <div className="form-footer">
                   <Button type="submit" block loading={busy}>
                     Create account

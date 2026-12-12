@@ -1,4 +1,5 @@
 import { apiRequest, assertShape } from "../lib/http.ts";
+import type { ProofOfWorkChallenge } from "../lib/proofOfWork.ts";
 import { stepUpHeaders } from "./stepUp.ts";
 
 // Public sign-up creates personal (holder) accounts only; "admin" needs a one-time invitation. Issuer and
@@ -15,6 +16,21 @@ export interface RegistrationInput {
   privacyNoticeVersion?: string;
   termsVersion?: string;
   acceptedTerms?: boolean;
+  /** Holder sign-up: the solved challenge from getSignUpChallenge (base64 JSON, ALTCHA format). */
+  proofOfWork?: string;
+  /** The hidden honeypot field; people leave it empty. */
+  website?: string;
+}
+
+/** A fresh proof-of-work challenge; "required" is false only where the deployment switched the check off. */
+export async function getSignUpChallenge(): Promise<ProofOfWorkChallenge & { required: boolean }> {
+  const body = await apiRequest<Record<string, unknown>>("/api/v1/identity/auth/sign-up-challenge", { auth: "none" });
+  assertShape(
+    typeof body?.required === "boolean" && typeof body?.challenge === "string" && typeof body?.salt === "string"
+      && typeof body?.signature === "string" && typeof body?.maxnumber === "number" && typeof body?.algorithm === "string",
+    "sign-up challenge",
+  );
+  return body as unknown as ProofOfWorkChallenge & { required: boolean };
 }
 
 export interface SignUpDocument { kind: "privacy-notice" | "terms-of-use"; version: string; status: "PLACEHOLDER" | "APPROVED" }

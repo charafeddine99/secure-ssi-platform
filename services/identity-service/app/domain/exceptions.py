@@ -160,6 +160,18 @@ class EmailVerificationRateLimitedError(AccountSecurityError):
     message = "Too many confirmation e-mails for this address. Try again later."
 
 
+class SignUpChallengeInvalidError(AccountSecurityError):
+    status_code = 400
+    code = "SIGN_UP_CHALLENGE_INVALID"
+    message = "The anti-automation check was missing, expired or already used. Reload the page and try again."
+
+
+class RegistrationRateLimitedError(AccountSecurityError):
+    status_code = 429
+    code = "REGISTRATION_RATE_LIMITED"
+    message = "Too many sign-up attempts for this address. Try again later."
+
+
 class EmailNotVerifiedError(AccountSecurityError):
     status_code = 403
     code = "EMAIL_NOT_VERIFIED"

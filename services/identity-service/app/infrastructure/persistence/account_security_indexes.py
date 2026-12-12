@@ -19,6 +19,10 @@ from app.application.services.password_reset_service import (
     PASSWORD_RESET_TOKENS_COLLECTION,
 )
 from app.application.services.security_notifications import SECURITY_NOTIFICATIONS_COLLECTION
+from app.application.services.sign_up_challenge_service import (
+    REGISTRATION_REQUESTS_COLLECTION,
+    SIGN_UP_CHALLENGES_USED_COLLECTION,
+)
 from app.domain.persistence import PersistenceUnavailableError
 
 ACCOUNT_SECURITY_INDEXES: dict[str, tuple[IndexModel, ...]] = {
@@ -43,6 +47,13 @@ ACCOUNT_SECURITY_INDEXES: dict[str, tuple[IndexModel, ...]] = {
     ),
     ACCOUNT_SECURITY_STATE_COLLECTION: (
         IndexModel([("expiresAt", ASCENDING)], expireAfterSeconds=0, name="ttl_account_security_state"),
+    ),
+    # Holder sign-up protection: used proof-of-work solutions and per-address sign-up counters.
+    SIGN_UP_CHALLENGES_USED_COLLECTION: (
+        IndexModel([("expiresAt", ASCENDING)], expireAfterSeconds=0, name="ttl_sign_up_challenges_used"),
+    ),
+    REGISTRATION_REQUESTS_COLLECTION: (
+        IndexModel([("expiresAt", ASCENDING)], expireAfterSeconds=0, name="ttl_registration_requests"),
     ),
 }
 

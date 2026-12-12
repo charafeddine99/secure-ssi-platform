@@ -3,12 +3,16 @@
 Step 1: the name and password rules are enforced by the server, whatever the web form does.
 Step 2: the privacy notice (read), the terms (accepted) and explicit consents are recorded separately.
 Step 3: a new account stays pending until a 6-digit e-mail code (or the link) confirms the address.
+Step 4: anti-automation on top of the gateway's per-IP limit: proof-of-work (ALTCHA format, checked by the
+server), a honeypot field and a per-address limit.
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
+import json
 import logging
 import re
 from collections.abc import Iterator
@@ -16,7 +20,9 @@ from datetime import timedelta
 
 import pytest
 
+from app.config.sign_up_protection_settings import load_sign_up_protection_settings
 from app.domain.exceptions import EmailVerificationRateLimitedError, EmailVerificationTokenInvalidError
+from app.domain.persistence import PersistenceConfigurationError
 from app.domain.legal_documents import ACCOUNT_AGREEMENTS_COLLECTION, PRIVACY_NOTICE, TERMS_OF_USE
 from tests.integration.test_step1_role_registration import SignUp
 from tests.unit.test_p01_email_verification import World
@@ -254,3 +260,97 @@ def test_the_confirm_code_route_answers_without_signing_in(monkeypatch: pytest.M
         assert "set-cookie" not in ok.headers
     finally:
         app.dependency_overrides.clear()
+
+
+# --- step 4: proof-of-work, honeypot, per-address limit --------------------------------------------------
+
+@pytest.fixture
+def guarded(monkeypatch: pytest.MonkeyPatch) -> Iterator[SignUp]:
+    from app.main import app
+
+    monkeypatch.setenv("IDENTITY_SELF_REGISTRATION_ENABLED", "true")
+    state = SignUp(challenge_required=True)
+    yield state
+    app.dependency_overrides.clear()
+
+
+def _solve(challenge: dict, *, number_shift: int = 0) -> str:
+    """What the browser does: find the number whose hash matches, then send it back."""
+    for number in range(challenge["maxnumber"] + 1):
+        if hashlib.sha256(f"{challenge['salt']}{number}".encode()).hexdigest() == challenge["challenge"]:
+            solution = {key: challenge[key] for key in ("algorithm", "challenge", "salt", "signature")}
+            solution["number"] = number + number_shift
+            return base64.b64encode(json.dumps(solution).encode()).decode()
+    raise AssertionError("no solution in range")
+
+
+def _challenge(state: SignUp) -> dict:
+    response = state.client.get("/api/v1/auth/sign-up-challenge")
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    return response.json()
+
+
+def _register_with(state: SignUp, email: str, **extra: object):  # noqa: ANN202
+    body = {"email": email, "displayName": "Guarded", "password": "correct horse battery staple",
+            "role": "holder", **AGREED, **extra}
+    return state.client.post("/api/v1/auth/register", json=body)
+
+
+def test_the_challenge_has_the_altcha_fields(guarded: SignUp) -> None:
+    challenge = _challenge(guarded)
+    assert challenge["required"] is True and challenge["algorithm"] == "SHA-256"
+    assert {"challenge", "salt", "signature", "maxnumber"} <= challenge.keys() and "?expires=" in challenge["salt"]
+
+
+def test_without_a_solved_challenge_no_account_is_made(guarded: SignUp) -> None:
+    response = _register_with(guarded, "bot@example.test")
+    assert response.status_code == 400 and response.json()["error"]["code"] == "SIGN_UP_CHALLENGE_INVALID"
+    assert guarded.account("bot@example.test") is None
+
+
+def test_a_solved_challenge_signs_up_once_and_cannot_be_replayed(guarded: SignUp) -> None:
+    proof = _solve(_challenge(guarded))
+    assert _register_with(guarded, "first@example.test", proofOfWork=proof).status_code == 202
+    assert guarded.account("first@example.test") is not None
+    replay = _register_with(guarded, "second@example.test", proofOfWork=proof)
+    assert replay.status_code == 400 and guarded.account("second@example.test") is None
+
+
+def test_a_wrong_number_a_forged_signature_or_an_expired_challenge_is_refused(guarded: SignUp) -> None:
+    assert _register_with(guarded, "w@example.test", proofOfWork=_solve(_challenge(guarded), number_shift=1)).status_code == 400
+    forged = _challenge(guarded)
+    forged["signature"] = "0" * 64
+    assert _register_with(guarded, "f@example.test", proofOfWork=_solve(forged)).status_code == 400
+    late = _challenge(guarded)
+    guarded.world.clock.now += timedelta(minutes=11)
+    assert _register_with(guarded, "l@example.test", proofOfWork=_solve(late)).status_code == 400
+    assert _register_with(guarded, "g@example.test", proofOfWork="not base64 json").status_code == 400
+
+
+def test_a_filled_honeypot_gets_the_usual_answer_and_creates_nothing(guarded: SignUp) -> None:
+    real = _register_with(guarded, "person@example.test", proofOfWork=_solve(_challenge(guarded)))
+    bot = _register_with(guarded, "filler@example.test", website="http://spam.example")
+    assert bot.status_code == real.status_code == 202 and bot.json()["message"] == real.json()["message"]
+    assert guarded.account("filler@example.test") is None
+    assert guarded.world.database[ACCOUNT_AGREEMENTS_COLLECTION].count_documents({}) == 1
+
+
+def test_sign_up_is_limited_per_address_on_top_of_the_ip_limit(signup: SignUp) -> None:
+    for _ in range(5):
+        assert _register(signup, "busy@example.test", "Busy", "correct horse battery staple").status_code == 202
+    limited = _register(signup, "busy@example.test", "Busy", "correct horse battery staple")
+    assert limited.status_code == 429 and limited.json()["error"]["code"] == "REGISTRATION_RATE_LIMITED"
+    assert "retry-after" in limited.headers
+    assert _register(signup, "other@example.test", "Other", "correct horse battery staple").status_code == 202
+
+
+def test_the_challenge_cannot_be_switched_off_or_unkeyed_in_production() -> None:
+    assert load_sign_up_protection_settings({}).challenge.required is True
+    assert load_sign_up_protection_settings({"IDENTITY_SIGNUP_CHALLENGE_REQUIRED": "false"}).challenge.required is False
+    production = {"IDENTITY_ENVIRONMENT": "production", "IDENTITY_SIGNUP_CHALLENGE_SECRET": "k" * 40}
+    assert load_sign_up_protection_settings(production).challenge.required is True
+    with pytest.raises(PersistenceConfigurationError):
+        load_sign_up_protection_settings({**production, "IDENTITY_SIGNUP_CHALLENGE_REQUIRED": "false"})
+    with pytest.raises(PersistenceConfigurationError):
+        load_sign_up_protection_settings({"IDENTITY_ENVIRONMENT": "production"})
+    assert "k" * 40 not in repr(load_sign_up_protection_settings(production))

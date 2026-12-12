@@ -32,6 +32,8 @@ from app.domain.exceptions import (
     EmailVerificationTokenInvalidError,
     EmailVerificationUnavailableError,
 )
+from app.application.services.sign_up_challenge_service import SignUpChallengeService, SignUpChallengeSettings
+from app.config.sign_up_protection_settings import SignUpProtectionSettings
 from app.domain.legal_documents import PRIVACY_NOTICE, TERMS_OF_USE
 from app.domain.persistence import DuplicateEntityError, PersistedUser
 from app.infrastructure.auth.login_throttle import LoginThrottle, LoginThrottleSettings
@@ -105,6 +107,9 @@ class World:
             settings=SimpleNamespace(environment="development", user_provider="mongodb"),
             users=self.users, hasher=Hasher(), manager=SimpleNamespace(database=self.database),
             audit_events=self.audit, verification=self.service, notifier=self.notifier, dispatcher=InlineDispatcher(),
+            challenges=SignUpChallengeService(settings=SignUpChallengeSettings(required=False), used=None,
+                                              clock=self.clock),
+            protection=SignUpProtectionSettings(challenge=SignUpChallengeSettings(required=False)),
         )
 
     def token(self) -> str:

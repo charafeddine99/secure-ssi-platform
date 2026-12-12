@@ -27,10 +27,12 @@ from app.api.v1.dependencies import (
     get_notification_dispatcher,
     get_password_hasher,
     get_security_notifier,
+    get_sign_up_challenge_service,
     get_user_repository,
 )
 from app.api.v1.registration import INVITATIONS_COLLECTION
 from app.application.services.security_notifications import InlineDispatcher
+from app.application.services.sign_up_challenge_service import SignUpChallengeService, SignUpChallengeSettings
 from app.config.organization_authorization_settings import organization_authorization_enforced
 from app.domain.legal_documents import PRIVACY_NOTICE, TERMS_OF_USE
 from app.domain.permissions import Role
@@ -48,8 +50,12 @@ CODE = "invitation-code-" + "x" * 32
 class SignUp:
     """The registration route wired to in-memory stores; e-mail confirmation off, as in development."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, challenge_required: bool = False) -> None:
         self.world = RegistrationWorld(required=False)
+        self.challenges = SignUpChallengeService(
+            settings=SignUpChallengeSettings(required=challenge_required, secret="t" * 40, max_number=2_000),
+            used=self.world.database["sign_up_challenges_used"], clock=self.world.clock,
+        )
         app.dependency_overrides.update({
             get_auth_settings: lambda: SimpleNamespace(environment="development", user_provider="mongodb"),
             get_user_repository: lambda: self.world.users,
@@ -59,6 +65,7 @@ class SignUp:
             get_email_verification_service: lambda: self.world.service,
             get_security_notifier: lambda: self.world.notifier,
             get_notification_dispatcher: InlineDispatcher,
+            get_sign_up_challenge_service: lambda: self.challenges,
         })
         self.client = TestClient(app, raise_server_exceptions=False)
 

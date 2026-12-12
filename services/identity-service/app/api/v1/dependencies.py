@@ -149,9 +149,17 @@ from app.application.services.email_verification_service import (
     EMAIL_VERIFICATION_TOKENS_COLLECTION,
     EmailVerificationService,
 )
+from app.application.services.sign_up_challenge_service import (
+    SIGN_UP_CHALLENGES_USED_COLLECTION,
+    SignUpChallengeService,
+)
 from app.config.email_verification_settings import (
     EmailVerificationSettings,
     load_email_verification_settings,
+)
+from app.config.sign_up_protection_settings import (
+    SignUpProtectionSettings,
+    load_sign_up_protection_settings,
 )
 from app.config.password_reset_settings import (
     PasswordResetSettings,
@@ -1088,6 +1096,7 @@ _EMAIL_SETTINGS = load_email_settings()
 _EMAIL_SENDER = build_email_sender(_EMAIL_SETTINGS)
 _PASSWORD_RESET_SETTINGS = load_password_reset_settings()
 _EMAIL_VERIFICATION_SETTINGS = load_email_verification_settings()
+_SIGN_UP_PROTECTION_SETTINGS = load_sign_up_protection_settings()
 _NOTIFICATION_DISPATCHER = NotificationDispatcher()
 
 
@@ -1105,6 +1114,20 @@ def get_password_reset_settings() -> PasswordResetSettings:
 
 def get_email_verification_settings() -> EmailVerificationSettings:
     return _EMAIL_VERIFICATION_SETTINGS
+
+
+def get_sign_up_protection_settings() -> SignUpProtectionSettings:
+    return _SIGN_UP_PROTECTION_SETTINGS
+
+
+def get_sign_up_challenge_service(
+    manager: MongoConnectionManager = Depends(get_mongo_connection_manager),
+    settings: SignUpProtectionSettings = Depends(get_sign_up_protection_settings),
+    clock: Clock = Depends(get_clock),
+) -> SignUpChallengeService:
+    return SignUpChallengeService(
+        settings=settings.challenge, used=manager.database[SIGN_UP_CHALLENGES_USED_COLLECTION], clock=clock,
+    )
 
 
 def get_notification_dispatcher() -> Any:
