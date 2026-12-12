@@ -8,10 +8,10 @@ export const AccountSecurityPage: React.FC = () => (
   <Page
     eyebrow="Account"
     title="Account security"
-    description="Your authenticator, passkey and password."
+    description="Passkeys are recommended: they resist phishing. An authenticator app is the alternative."
   >
-    <AuthenticatorCard />
     <SecurityKeyCard />
+    <AuthenticatorCard />
     <PasswordCard />
   </Page>
 );

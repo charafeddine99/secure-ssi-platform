@@ -13,6 +13,7 @@ import { useToast } from "../../components/ui/toastContext.ts";
 import { CredentialCard, type IssuerTrust } from "../../components/ssi/CredentialCard.tsx";
 import { fetchPublicTrustedIssuers } from "../../api/admin.ts";
 import { QuickActions } from "../../components/ssi/QuickActions.tsx";
+import { FactorEnrolmentPrompt } from "../../components/ssi/FactorEnrolmentPrompt.tsx";
 import { useAuth } from "../../context/AuthContext.ts";
 import { useAsync } from "../../lib/useAsync.ts";
 import { describeError } from "../../lib/http.ts";
@@ -88,6 +89,7 @@ export const WalletDashboard: React.FC = () => {
         <Stat label="Key custody" value={<span className="fs-3">Server-managed</span>} hint="Private key never reaches this browser" icon={<IconShieldCheck size={20} />} tone="secondary" />
       </Grid>
 
+      <FactorEnrolmentPrompt />
       <QuickActions actions={[
         { to: "/wallet/scan", title: "Receive a credential", text: "Paste an issuer offer link.", icon: <IconInbox size={22} />, tone: "indigo" },
         { to: "/wallet/scan", title: "Share with a verifier", text: "Answer a presentation request.", icon: <IconSend size={22} />, tone: "teal" },

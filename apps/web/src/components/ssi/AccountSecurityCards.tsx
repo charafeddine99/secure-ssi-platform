@@ -110,8 +110,8 @@ export const SecurityKeyCard: React.FC = () => {
 
   return (
     <Card
-      title="Passkeys and security keys"
-      subtitle="Sign-in keys resist phishing, so prefer them over authenticator codes where you can."
+      title="Passkeys and security keys (recommended)"
+      subtitle="A passkey only works on this site, so a fake page cannot reuse it. Prefer it over authenticator codes."
       actions={items.length > 0 ? <Badge tone="success">{items.length} registered</Badge> : <Badge tone="neutral">None registered</Badge>}
     >
       {!configured && <p>This deployment has no WebAuthn address configured, so new keys cannot be added.</p>}

@@ -30,7 +30,7 @@ export const StepUpProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const [status, keys] = await Promise.all([fetchMfaStatus(), fetchSecurityKeyStatus()]);
     if (!status.required && !options?.force) return operation(null);
     if (!status.enrolled && !keys.enrolled) {
-      throw new Error("Set up an authenticator or a passkey first, in Account security.");
+      throw new Error("Add a passkey (recommended) or an authenticator app first, in Account security.");
     }
     setKeyAvailable(keys.enrolled);
     const token = await new Promise<string>((resolve, reject) => {
@@ -79,14 +79,26 @@ export const StepUpProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   return (
     <StepUpContext.Provider value={run}>
       {children}
-      <Dialog open={pending !== null} title="Confirm with your authenticator" onClose={cancel} closeOnBackdrop={false}>
-        <form onSubmit={submit} noValidate aria-label="Authenticator code">
-          <p>Enter the current 6-digit code. It confirms this one action only.</p>
-          <TextField label="Authenticator code" value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" maxLength={6} required />
-          {error && <Alert tone="danger" live="assertive" title="Code not accepted" className="mb-3">{error}</Alert>}
+      <Dialog open={pending !== null} title="Confirm it is you" onClose={cancel} closeOnBackdrop={false}>
+        <form onSubmit={submit} noValidate aria-label="Confirm this action">
+          <p>This check confirms this one action only.</p>
+          {keyAvailable && (
+            <div className="mb-3">
+              <Button type="button" block loading={busy} onClick={useKey}>Use your passkey (recommended)</Button>
+            </div>
+          )}
+          <TextField
+            label={keyAvailable ? "Or enter the code from your authenticator app" : "Code from your authenticator app"}
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={6}
+            required={!keyAvailable}
+          />
+          {error && <Alert tone="danger" live="assertive" title="Not confirmed" className="mb-3">{error}</Alert>}
           <div className="btn-list">
-            <Button type="submit" loading={busy} disabled={code.trim().length !== 6}>Confirm</Button>
-            {keyAvailable && <Button type="button" variant="secondary" loading={busy} onClick={useKey}>Use passkey or security key</Button>}
+            <Button type="submit" variant={keyAvailable ? "secondary" : "primary"} loading={busy} disabled={code.trim().length !== 6}>Confirm with code</Button>
             <Button type="button" variant="ghost" onClick={cancel}>Cancel</Button>
           </div>
         </form>

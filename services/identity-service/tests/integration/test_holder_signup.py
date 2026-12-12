@@ -354,3 +354,53 @@ def test_the_challenge_cannot_be_switched_off_or_unkeyed_in_production() -> None
     with pytest.raises(PersistenceConfigurationError):
         load_sign_up_protection_settings({"IDENTITY_ENVIRONMENT": "production"})
     assert "k" * 40 not in repr(load_sign_up_protection_settings(production))
+
+
+# --- step 5: a fresh factor for sensitive wallet operations ----------------------------------------------
+
+def test_resume_and_revoke_need_a_fresh_factor_and_suspend_does_not() -> None:
+    from fastapi.testclient import TestClient
+
+    from app.api.v1.dependencies import get_managed_key_service, get_step_up_service
+    from app.application.services.step_up_service import StepUpRequiredError
+    from app.main import app
+    from tests.integration.test_managed_key_api import _headers
+    from tests.unit.test_managed_key_service import WALLET_ID, Runtime
+
+    class StrictStepUp:
+        """Accepts only the token 'fresh', as if it had just been minted after a passkey or code check."""
+
+        def __init__(self) -> None:
+            self.actions: list[tuple[str, str]] = []
+
+        def require(self, principal, token, *, action, resource) -> None:  # noqa: ANN001
+            self.actions.append((action, resource))
+            if token != "fresh":
+                raise StepUpRequiredError("Fresh authentication is required.")
+
+        def require_privileged_factor(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+            return None  # holders are not privileged accounts
+
+    runtime, strict = Runtime(), StrictStepUp()
+    app.dependency_overrides[get_managed_key_service] = lambda: runtime.service
+    app.dependency_overrides[get_step_up_service] = lambda: strict
+    try:
+        with TestClient(app, raise_server_exceptions=False) as client:
+            base = f"/api/v1/wallets/{WALLET_ID}/keys"
+            key = client.post(base, json={}, headers={**_headers(client, "holder"), "Idempotency-Key": "step5-key-0001"}).json()["keyId"]
+            reason = {"reason": "holder plan step 5 test"}
+            suspended = client.post(f"{base}/{key}/suspend", json=reason, headers=_headers(client, "holder"))
+            assert suspended.status_code == 200, suspended.text
+            for action in ("resume", "revoke"):
+                refused = client.post(f"{base}/{key}/{action}", json=reason, headers=_headers(client, "holder"))
+                assert refused.status_code == 403, (action, refused.text)
+            resumed = client.post(f"{base}/{key}/resume", json=reason,
+                                  headers={**_headers(client, "holder"), "X-Step-Up-Token": "fresh"})
+            assert resumed.status_code == 200, resumed.text
+            revoked = client.post(f"{base}/{key}/revoke", json=reason,
+                                  headers={**_headers(client, "holder"), "X-Step-Up-Token": "fresh"})
+            assert revoked.status_code == 200, revoked.text
+            assert ("wallet.key.resume", key) in strict.actions and ("wallet.key.revoke", key) in strict.actions
+            assert not any(action == "wallet.key.suspend" for action, _ in strict.actions)
+    finally:
+        app.dependency_overrides.clear()

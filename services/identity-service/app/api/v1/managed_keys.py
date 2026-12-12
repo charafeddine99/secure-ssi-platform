@@ -236,8 +236,15 @@ def resume_managed_key(
         require_permission(Permission.WALLET_KEY_RESUME)
     ),
     service: ManagedKeyService = Depends(get_managed_key_service),
+    step_up_token: Annotated[
+        str | None, Header(alias="X-Step-Up-Token")
+    ] = None,
+    step_up: StepUpService = Depends(get_step_up_service),
 ) -> ManagedKeyResponse:
     del payload
+    # Resuming gives a suspended key its signing power back: a fresh factor first (holder plan step 5).
+    # Suspending stays open, so a worried holder can always stop a key at once.
+    step_up.require(principal, step_up_token, action="wallet.key.resume", resource=key_id)
     return ManagedKeyResponse.from_domain(
         service.resume(
             wallet_id,
@@ -306,7 +313,13 @@ def revoke_managed_key(
         require_permission(Permission.WALLET_KEY_REVOKE)
     ),
     service: ManagedKeyService = Depends(get_managed_key_service),
+    step_up_token: Annotated[
+        str | None, Header(alias="X-Step-Up-Token")
+    ] = None,
+    step_up: StepUpService = Depends(get_step_up_service),
 ) -> ManagedKeyResponse:
+    # Revocation cannot be undone: a fresh factor first (holder plan step 5).
+    step_up.require(principal, step_up_token, action="wallet.key.revoke", resource=key_id)
     return ManagedKeyResponse.from_domain(
         service.revoke(
             wallet_id,

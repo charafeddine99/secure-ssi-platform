@@ -64,11 +64,11 @@ export const AuthenticatorCard: React.FC = () => {
 
   return (
     <Card
-      title="Authenticator"
-      subtitle="A second factor, asked for again before each sensitive action."
+      title="Authenticator app (alternative)"
+      subtitle="6-digit codes. Unlike a passkey, a code can be typed into a fake site, so it does not resist phishing."
       actions={enrolled ? <Badge tone="success">Set up</Badge> : <Badge tone="warning">Not set up</Badge>}
     >
-      {enrolled && <p className="mb-0">Your authenticator app is active. Guardian actions, recovery, key rotation and backups ask for a fresh code.</p>}
+      {enrolled && <p className="mb-0">Your authenticator app is active. Guardian actions, recovery, key changes and backups ask for a fresh check.</p>}
       {!enrolled && !secret && (
         <form onSubmit={begin} noValidate aria-label="Start authenticator setup">
           {status.data.required && <Alert tone="warning" className="mb-3">This deployment requires an authenticator for sensitive actions.</Alert>}
